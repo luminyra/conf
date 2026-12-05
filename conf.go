@@ -10,7 +10,9 @@ import (
 
 // Source applies one layer of configuration to cfg, a non-nil pointer to the
 // struct that [Load] fills. Sources are applied in order, so a later source
-// overrides the fields an earlier one set.
+// overrides the fields an earlier one set. [File], [OptionalFile], [Env],
+// [Lookup] and [Flags] are the sources this package provides; any function
+// with this signature works as well.
 type Source func(cfg any) error
 
 // Load returns a T filled from the default tags and the sources, in order.
@@ -24,7 +26,8 @@ type Source func(cfg any) error
 //
 // A failing source does not stop Load: it applies the remaining sources and
 // reports every problem at once, as an [errors.Join] of [*FieldError] values.
-// A source that returns [flag.ErrHelp] stops loading immediately.
+// The exception is a help request on the command line: when [Flags] sees -h,
+// Load stops and returns an error that wraps [flag.ErrHelp].
 //
 // On error, Load still returns the partly filled T, so the caller can print
 // diagnostics.

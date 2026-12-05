@@ -1,11 +1,56 @@
 package conf
 
 import (
+	"encoding/json/v2"
 	"errors"
+	"flag"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+// mapLookup returns a lookup function over m.
+func mapLookup(m map[string]string) func(string) (string, bool) {
+	return func(key string) (string, bool) {
+		v, ok := m[key]
+		return v, ok
+	}
+}
+
+// decodeJSON is the decoder the documentation recommends: json/v2 that
+// rejects unknown members and reads durations such as "30s".
+func decodeJSON(data []byte, v any) error {
+	return json.Unmarshal(data, v,
+		json.RejectUnknownMembers(true),
+		json.WithUnmarshalers(json.UnmarshalFunc(func(b []byte, d *time.Duration) error {
+			var s string
+			if err := json.Unmarshal(b, &s); err != nil {
+				return err
+			}
+			var err error
+			*d, err = time.ParseDuration(s)
+			return err
+		})))
+}
+
+// writeFile writes data to a file in a test directory and returns its path.
+func writeFile(t testing.TB, name, data string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func newFlagSet() *flag.FlagSet {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	return fs
+}
 
 // fieldErrors returns the *FieldError values in err, failing the test if
 // err holds anything else.
@@ -34,12 +79,23 @@ type layered struct {
 }
 
 func TestLoadPrecedence(t *testing.T) {
+	path := writeFile(t, "app.json", `{"addr": ":7000", "workers": 7, "timeout": "1s"}`)
 	tests := []struct {
 		name    string
 		sources []Source
 		want    layered
 	}{
 		{"defaults", nil, layered{":8080", 4, 30 * time.Second, "app"}},
+		{"file", []Source{File(path, decodeJSON)}, layered{":7000", 7, time.Second, "app"}},
+		{"env over file", []Source{
+			File(path, decodeJSON),
+			Lookup("APP", mapLookup(map[string]string{"APP_WORKERS": "9"})),
+		}, layered{":7000", 9, time.Second, "app"}},
+		{"flag over env", []Source{
+			File(path, decodeJSON),
+			Lookup("APP", mapLookup(map[string]string{"APP_WORKERS": "9", "APP_ADDR": ":6000"})),
+			Flags(newFlagSet(), []string{"-workers", "11"}),
+		}, layered{":6000", 11, time.Second, "app"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -60,6 +116,47 @@ func TestLoadNotStruct(t *testing.T) {
 	}
 }
 
+func TestLoadCollectsErrors(t *testing.T) {
+	type config struct {
+		Port    int           `env:"PORT" default:"80"`
+		Timeout time.Duration `env:"TIMEOUT" default:"bad"`
+		Token   string        `env:"TOKEN" required:"true"`
+	}
+	cfg, err := Load[config](Lookup("", mapLookup(map[string]string{"PORT": "x"})))
+	fes := fieldErrors(t, err)
+	got := make([]string, len(fes))
+	for i, fe := range fes {
+		got[i] = fe.Source + ":" + fe.Path
+	}
+	want := "default:Timeout env:Port required:Token"
+	if strings.Join(got, " ") != want {
+		t.Errorf("errors = %v, want %s", got, want)
+	}
+	if cfg.Port != 80 {
+		t.Errorf("partly filled Port = %d, want 80", cfg.Port)
+	}
+	if msg := fes[1].Error(); msg != `conf: Port (env PORT): invalid int "x"` {
+		t.Errorf("message = %q", msg)
+	}
+}
+
+func TestLoadStopsOnHelp(t *testing.T) {
+	type config struct {
+		Port int `flag:"port" default:"bad"`
+	}
+	called := false
+	_, err := Load[config](
+		Flags(newFlagSet(), []string{"-h"}),
+		func(any) error { called = true; return nil },
+	)
+	if !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("error = %v, want flag.ErrHelp", err)
+	}
+	if called {
+		t.Error("Load applied a source after the help request")
+	}
+}
+
 func TestLoadCustomSource(t *testing.T) {
 	type config struct{ Name string }
 	cfg, err := Load[config](func(cfg any) error {
@@ -68,6 +165,44 @@ func TestLoadCustomSource(t *testing.T) {
 	})
 	if err != nil || cfg.Name != "custom" {
 		t.Errorf("got %+v, %v", cfg, err)
+	}
+}
+
+func TestRequired(t *testing.T) {
+	type config struct {
+		Name  string            `env:"NAME" required:"true"`
+		Tags  []string          `env:"TAGS" required:"true"`
+		Attrs map[string]string `env:"ATTRS" required:"true"`
+		Port  *int              `env:"PORT" required:"true"`
+	}
+	tests := []struct {
+		name string
+		env  map[string]string
+		want int
+	}{
+		{"all missing", nil, 4},
+		{"empty values", map[string]string{"NAME": "", "TAGS": "", "ATTRS": "", "PORT": "0"}, 3},
+		{"all set", map[string]string{"NAME": "a", "TAGS": "b", "ATTRS": "c=d", "PORT": "0"}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Load[config](Lookup("", mapLookup(tt.env)))
+			if tt.want == 0 {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			fes := fieldErrors(t, err)
+			if len(fes) != tt.want {
+				t.Fatalf("got %d errors, want %d: %v", len(fes), tt.want, err)
+			}
+			for _, fe := range fes {
+				if fe.Source != "required" || !errors.Is(fe, errMissing) {
+					t.Errorf("error %v", fe)
+				}
+			}
+		})
 	}
 }
 
@@ -193,6 +328,25 @@ func TestFieldErrorMessage(t *testing.T) {
 	}
 }
 
+func TestSourceTarget(t *testing.T) {
+	var n int
+	type config struct{ A string }
+	sources := map[string]Source{
+		"env":  Lookup("", mapLookup(nil)),
+		"file": File(writeFile(t, "c.json", "{}"), decodeJSON),
+		"flag": Flags(newFlagSet(), nil),
+	}
+	for name, source := range sources {
+		for _, cfg := range []any{nil, &n, config{}, (*config)(nil)} {
+			err := source(cfg)
+			fe, ok := errors.AsType[*FieldError](err)
+			if !ok || fe.Source != name {
+				t.Errorf("%s source with %T: error = %v", name, cfg, err)
+			}
+		}
+	}
+}
+
 type DeepBase struct{}
 
 func (DeepBase) Validate() error {
@@ -213,5 +367,35 @@ func TestValidateDeepPromotion(t *testing.T) {
 	}
 	if got := strings.Join(calls, " "); got != "deep" {
 		t.Errorf("calls = %q, want one call", got)
+	}
+}
+
+func TestSecretValueHidden(t *testing.T) {
+	type config struct {
+		Port  int      `env:"PORT" default:"s3cret-default" secret:"true"`
+		Level upper    `env:"LEVEL" secret:"true"`
+		Pin   int      `flag:"pin" secret:"true"`
+		Ch    chan int `env:"CH" secret:"true"`
+		Plain int      `env:"PLAIN"`
+	}
+	_, err := Load[config](
+		Lookup("", mapLookup(map[string]string{"PORT": "s3cret-env", "LEVEL": "", "CH": "x", "PLAIN": "visible"})),
+		Flags(newFlagSet(), []string{"-pin", "s3cret-flag"}),
+	)
+	msg := err.Error()
+	if strings.Contains(msg, "s3cret") {
+		t.Errorf("a secret value leaked:\n%s", msg)
+	}
+	for _, want := range []string{
+		"Port (default): invalid int (value hidden)",
+		"Port (env PORT): invalid int (value hidden)",
+		"Level (env LEVEL): invalid conf.upper (value hidden)",
+		"Pin (flag -pin): invalid int (value hidden)",
+		"Ch (env CH): unsupported type chan int",
+		`Plain (env PLAIN): invalid int "visible"`,
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("message lacks %q:\n%s", want, msg)
+		}
 	}
 }

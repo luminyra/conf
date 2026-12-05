@@ -9,5 +9,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `Load[T]` fills a struct from `default` tags and sources applied in order, checks `required` fields and `Validate` methods, and reports every problem at once as `*FieldError` values joined with `errors.Join`.
+- `File` and `OptionalFile` decode a file with a caller-supplied decoder, such as `json.Unmarshal` or a TOML or YAML library's `Unmarshal`.
+- `Expand` wraps a decoder to replace `${NAME}` references from a lookup function, with `$${` as an escape.
+- `Env` and `Lookup` read the keys named by `env` tags under an optional prefix, including secrets mounted as files through `NAME_FILE`.
+- `Flags` defines a flag for every `flag` tag, shows the effective defaults in the help, and applies only the flags given on the command line.
 - Parsing for `encoding.TextUnmarshaler` types, `time.Duration`, strings, bools, integers with overflow checks, floats, slices, `map[string]V`, pointers and raw `[]byte`; errors for `secret` fields never show the value.
 - Requires Go 1.27 or later.
