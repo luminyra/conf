@@ -17,4 +17,5 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Fields[T]` lists the configuration fields and their tags, to generate help, `.env.example` files or documentation.
 - `Redact` returns a lazily built `slog.Value` of a configuration with the `secret` fields hidden.
 - Benchmarks (`make bench`) and runnable programs under `examples/`.
+- A Makefile with the development tasks (`make help`).
 - Requires Go 1.27 or later.
