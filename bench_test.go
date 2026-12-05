@@ -1,6 +1,7 @@
 package conf
 
 import (
+	"io"
 	"log/slog"
 	"testing"
 	"time"
@@ -66,6 +67,25 @@ func BenchmarkLoad(b *testing.B) {
 			if _, err := Load[benchConfig](File(path, decodeJSON), Lookup("APP", benchEnv)); err != nil {
 				b.Fatal(err)
 			}
+		}
+	})
+}
+
+func BenchmarkRedact(b *testing.B) {
+	cfg, err := Load[benchConfig](Lookup("APP", benchEnv))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("written", func(b *testing.B) {
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		for b.Loop() {
+			logger.Info("config", "config", Redact(&cfg))
+		}
+	})
+	b.Run("filtered", func(b *testing.B) {
+		logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		for b.Loop() {
+			logger.Info("config", "config", Redact(&cfg))
 		}
 	})
 }

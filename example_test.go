@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -128,4 +129,46 @@ func ExampleFlags() {
 	//   -workers value
 	//     	number of workers (default 16)
 	// true
+}
+
+func ExampleFields() {
+	// Write a .env.example file for the APP prefix.
+	for f := range conf.Fields[Config]() {
+		if f.Env == "" {
+			continue
+		}
+		if f.Usage != "" {
+			fmt.Println("#", f.Usage)
+		}
+		value := f.Default
+		if f.Required {
+			value = "# required"
+		}
+		fmt.Printf("APP_%s=%s\n", f.Env, value)
+	}
+	// Output:
+	// # listen address
+	// APP_ADDR=:8080
+	// # Postgres URL
+	// APP_DATABASE_URL=# required
+	// # number of workers
+	// APP_WORKERS=4
+	// APP_TIMEOUT=30s
+	// APP_TAGS=
+}
+
+func ExampleRedact() {
+	cfg := Config{Addr: ":8080", DatabaseURL: "postgres://user:pw@db/app", Workers: 4, Timeout: time.Minute}
+
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		},
+	}))
+	logger.Info("config loaded", "config", conf.Redact(cfg))
+	// Output:
+	// level=INFO msg="config loaded" config.Addr=:8080 config.DatabaseURL=*** config.Workers=4 config.Timeout=1m0s config.Tags=[]
 }
