@@ -16,4 +16,5 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Parsing for `encoding.TextUnmarshaler` types, `time.Duration`, strings, bools, integers with overflow checks, floats, slices, `map[string]V`, pointers and raw `[]byte`; errors for `secret` fields never show the value.
 - `Fields[T]` lists the configuration fields and their tags, to generate help, `.env.example` files or documentation.
 - `Redact` returns a lazily built `slog.Value` of a configuration with the `secret` fields hidden.
+- Benchmarks (`make bench`) and runnable programs under `examples/`.
 - Requires Go 1.27 or later.

@@ -1,0 +1,283 @@
+<img align="right" src="https://images.luminyra.dev/luminyra/github/conf/logo.webp" alt="Three stacked adjustment dials with a brass pointer." width="96" height="96">
+
+# conf
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/luminyra/conf.svg)](https://pkg.go.dev/github.com/luminyra/conf)
+[![CI](https://github.com/luminyra/conf/actions/workflows/ci.yml/badge.svg)](https://github.com/luminyra/conf/actions/workflows/ci.yml)
+[![Go Report Card](https://goreportcard.com/badge/github.com/luminyra/conf)](https://goreportcard.com/report/github.com/luminyra/conf)
+[![Go 1.27+](https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/doc/devel/release)
+
+conf loads your program's configuration into a plain Go struct, from defaults, a file, environment variables and command-line flags, in that order. It reports every problem at once, and logs the result with the secrets hidden.
+
+- **One struct, typed.** Tags on the fields say where each value comes from. After `Load`, configuration is ordinary field access: no `Get("key")`, no global state.
+- **Layers you choose.** `File`, `Env` and `Flags` are sources applied in the order you pass them, each overriding the last. A source is just a `func(cfg any) error`.
+- **Any file format, no dependencies.** Your application supplies the decoder. The Luminyra `codec` packages provide strict JSON, TOML and YAML decoding. conf itself uses the standard library alone.
+- **Secrets done right.** `NAME_FILE` reads a secret mounted as a file, `secret:"true"` hides a field in logs and in the flag help, and `${NAME}` references in files expand only when you ask with `Expand`.
+- **Every problem in one run.** A typo in an environment variable, a missing required value and a failed `Validate` all come back together, each as a `*FieldError` that names the field and its source.
+- **Testable.** `Lookup` and `Expand` take a lookup function, so tests never touch the process environment.
+- **Introspection.** `Fields` lists the configuration, to generate a `.env.example`, help text or documentation from the code.
+
+<p align="center">
+  <img src="https://images.luminyra.dev/luminyra/github/conf/cover.webp" alt="A colored-pencil drawing of teal and walnut adjustment dials with brass tabs and a pointer on cream paper." width="640">
+</p>
+
+## Contents
+
+- [When to use it](#when-to-use-it) · [Install](#install) · [Getting started](#getting-started)
+- [Common tasks](#common-tasks) · [How it works](#how-it-works) · [Performance](#performance) · [API at a glance](#api-at-a-glance)
+- [Works with](#works-with) · [Versioning](#versioning) · [Contributing](#contributing)
+
+## When to use it
+
+conf is for services, command-line tools, batch jobs and tests that read their configuration once, at startup, and restart to change it: the twelve-factor and container way of running programs.
+
+How it compares to the libraries you may know:
+
+| Library | Choose it when | conf instead |
+| --- | --- | --- |
+| [viper](https://github.com/spf13/viper) | you need hot reload, remote stores (etcd, Consul) or key-based access | is typed, has no globals and no dependencies |
+| [koanf](https://github.com/knadh/koanf) | you need many providers and parsers in a modular tree of keys | fills your struct directly from tags, without a key tree |
+| [ardanlabs/conf](https://github.com/ardanlabs/conf) | you like one combined `conf` tag and its generated help | uses separate `env`, `flag` and `default` tags, reads files, and reports all errors at once |
+| [kelseyhightower/envconfig](https://github.com/kelseyhightower/envconfig) | you only need environment variables | adds files, flags, `_FILE` secrets and redacted logging |
+| [caarlos0/env](https://github.com/caarlos0/env) | you only need environment variables, with many options | adds files and flags, and uses generics for `Load[T]` |
+
+conf does not watch files, reload configuration, or talk to remote configuration stores. If your program must change its configuration without restarting, it is not the right tool.
+
+## Install
+
+```sh
+go get github.com/luminyra/conf
+```
+
+conf requires Go 1.27 or later and has no dependencies.
+
+## Getting started
+
+The program below reads an optional JSON file, the environment under the `APP` prefix and the command line. Copy it into `main.go` and run it with `APP_DATABASE_URL=postgres://db/app go run . -workers 8`:
+
+```go
+package main
+
+import (
+	"encoding/json/v2"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/luminyra/conf"
+)
+
+type Config struct {
+	Addr        string        `json:"addr" env:"ADDR" flag:"addr" default:":8080" usage:"listen address"`
+	DatabaseURL string        `json:"database_url" env:"DATABASE_URL" required:"true" secret:"true" usage:"Postgres URL"`
+	Workers     int           `json:"workers" env:"WORKERS" flag:"workers" default:"4" usage:"number of workers"`
+	Timeout     time.Duration `json:"timeout" env:"TIMEOUT" default:"30s"`
+	Tags        []string      `json:"tags" env:"TAGS"`
+}
+
+func main() {
+	cfg, err := conf.Load[Config](
+		conf.OptionalFile("app.json", conf.Expand(decodeJSON, os.LookupEnv)),
+		conf.Env("APP"), // APP_ADDR, APP_DATABASE_URL, APP_DATABASE_URL_FILE...
+		conf.Flags(flag.CommandLine, os.Args[1:]),
+	)
+	if errors.Is(err, flag.ErrHelp) {
+		os.Exit(0)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err) // every problem, one per line
+		os.Exit(2)
+	}
+	slog.Info("config loaded", "config", conf.Redact(cfg))
+}
+
+// decodeJSON decodes with encoding/json/v2, rejects unknown members, so a
+// misspelled key fails at startup, and reads durations such as "30s".
+func decodeJSON(data []byte, v any) error {
+	return json.Unmarshal(data, v,
+		json.RejectUnknownMembers(true),
+		json.WithUnmarshalers(json.UnmarshalFunc(func(b []byte, d *time.Duration) error {
+			var s string
+			if err := json.Unmarshal(b, &s); err != nil {
+				return err
+			}
+			var err error
+			*d, err = time.ParseDuration(s)
+			return err
+		})))
+}
+```
+
+It logs:
+
+```text
+INFO config loaded config.Addr=:8080 config.DatabaseURL=*** config.Workers=8 config.Timeout=30s config.Tags=[]
+```
+
+Three things to notice:
+
+1. **The struct is the configuration.** `cfg.Workers` is an `int`; there is nothing to look up at run time and nothing to get wrong after startup.
+2. **Later sources win.** The default says 4 workers, the flag says 8, and the flag came last.
+3. **Secrets stay secret.** `Redact` shows `***` for the database URL, and `-h` would not print its value either.
+
+## Common tasks
+
+### Read secrets mounted as files
+
+Docker and Kubernetes mount secrets as files. For every env key, conf also looks for `KEY_FILE`:
+
+```sh
+APP_DATABASE_URL_FILE=/run/secrets/db_url ./app
+```
+
+conf reads the file and drops one trailing newline. Setting both `APP_DATABASE_URL` and `APP_DATABASE_URL_FILE` is an error, because it is not clear which one you meant.
+
+### Decode JSON, TOML or YAML with codec
+
+Pass the `Unmarshal` function from the package for your file format. Each decoder rejects unknown struct fields and accepts duration strings such as `"30s"`.
+
+```go
+conf.File("app.json", json.Unmarshal) // import "github.com/luminyra/codec/json"
+conf.File("app.toml", toml.Unmarshal) // import "github.com/luminyra/codec/toml"
+conf.File("app.yaml", yaml.Unmarshal) // import "github.com/luminyra/codec/yaml"
+```
+
+Each decoder uses its format's struct tags (`json`, `toml` or `yaml`). Fields absent from the file keep their defaults or values from earlier sources. The YAML decoder supports a configuration subset that excludes anchors, aliases, tags, merge keys and multiple documents.
+
+`File` accepts any decoder with the signature `func([]byte, any) error`, including the standard library's `encoding/json.Unmarshal`. For `encoding/json/v2`, use a closure like `decodeJSON` above to supply options.
+
+### Expand variables in a file
+
+```go
+conf.File("app.toml", conf.Expand(toml.Unmarshal, os.LookupEnv))
+```
+
+`Expand` replaces `${NAME}` before decoding; `$NAME` without braces is left alone, so a `$` in a password survives, and `$${` writes a literal `${`. An undefined name is an error that lists every undefined name. Values are inserted as they are, without escaping, so a value containing a quote would break a JSON string: keep such values in the environment or in `_FILE` secrets. Expansion is opt-in: a file read without `Expand` is decoded exactly as written.
+
+### Check rules that tags cannot express
+
+Give any struct in the configuration a `Validate() error` method:
+
+```go
+func (c DBConfig) Validate() error {
+	if c.MinConns > c.MaxConns {
+		return errors.New("min_conns exceeds max_conns")
+	}
+	return nil
+}
+```
+
+`Load` calls it after all sources, nested structs first and the top level last, and reports its error as a `*FieldError` with `Source: "validate"`.
+
+### Test without touching the environment
+
+```go
+cfg, err := conf.Load[Config](conf.Lookup("APP", func(key string) (string, bool) {
+	v, ok := map[string]string{"APP_DATABASE_URL": "postgres://test"}[key]
+	return v, ok
+}))
+```
+
+### Generate a .env.example or documentation
+
+```go
+for f := range conf.Fields[Config]() {
+	fmt.Printf("# %s\nAPP_%s=%s\n", f.Usage, f.Env, f.Default)
+}
+```
+
+[`examples/envexample`](examples/envexample/main.go) writes both a `.env.example` and a Markdown table.
+
+### Read one error
+
+```go
+if fe, ok := errors.AsType[*conf.FieldError](err); ok {
+	fmt.Println(fe.Path, fe.Source) // Workers env
+}
+```
+
+## How it works
+
+**Load** creates a zero `T`, sets every `default` tag, then calls each source with a pointer to it. A failing source does not stop the others, so one run reports every problem. Then `Load` checks the `required` fields (an empty slice or map counts as missing) and calls the `Validate` methods. The errors come back as one `errors.Join`; the partly filled `T` comes back too, for diagnostics. A `-h` on the command line is the one exception: `Load` stops and returns an error that wraps `flag.ErrHelp`.
+
+<p align="center">
+  <a href="https://images.luminyra.dev/luminyra/github/conf/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/conf/demo.webp" alt="The worker count starts at 4. The file sets it to 6, the environment to 8, and the command line to 12. The listen address stays :8080 and the timeout stays 30s." width="760"></a>
+</p>
+
+**Tags** are read from exported fields; nested and embedded structs are walked. The tags alone name the keys: a nested struct adds no prefix, so `Server.Addr` tagged `env:"HTTP_ADDR"` is read from `APP_HTTP_ADDR`.
+
+| Tag | Meaning |
+| --- | --- |
+| `env:"NAME"` | environment variable, without the prefix |
+| `flag:"name"` | command-line flag |
+| `default:"value"` | value set before the sources |
+| `required:"true"` | must not be zero after the sources |
+| `secret:"true"` | hidden by `Redact` and in the flag help |
+| `usage:"text"` | description for the flag help and `Fields` |
+
+`env:"-"` and `flag:"-"` say explicitly that a field is not read.
+
+**Values** are parsed in this order: a type whose pointer implements `encoding.TextUnmarshaler` (`netip.Addr`, `slog.Level`, your own types); `time.Duration`; strings, bools, decimal integers of every size, checked for overflow, and floats; slices of those, written `a,b,c`; `map[string]V`, written `k1=v1,k2=v2`; and pointers to those, allocated when set. A `[]byte` holds the raw text. A tag on a field of another type is an error, not a panic, and the error for a secret field never shows its value.
+
+A struct behind a pointer (`TLS *TLSConfig`) is not walked: conf would have to allocate it, and `nil` could no longer mean "not configured". Use a nested struct with an `Enabled` field instead.
+
+**Flags** defines one flag per `flag` tag on the `FlagSet` you pass, with the field's current value in the help. After parsing, only the flags that appear on the command line are applied, so a flag you leave out never resets a value from the environment.
+
+**Redact** copies the struct and returns a `slog.Value` that builds the group only when a handler writes the record. A record that the level filters out costs no reflection.
+
+## Performance
+
+conf runs once, at startup, so its cost is measured in microseconds and does not recur. After `Load`, reading the configuration is plain field access. Measured with the benchmarks in this repository (`make bench`; Go 1.27.4, linux/arm64, 4 CPUs), for a configuration of 21 fields in three structs:
+
+| Operation | Time | Allocations |
+| --- | --- | --- |
+| `Load`, defaults only | 24 µs | 71 |
+| `Load`, defaults and `Lookup` | 42 µs | 155 |
+| `Load`, defaults, a JSON file and `Lookup` | 45 µs | 176 |
+| `Redact`, record written | 11 µs | 88 |
+| `Redact`, record filtered out by level | 0.3 µs | 3 |
+
+## API at a glance
+
+| Function | Purpose |
+| --- | --- |
+| `Load[T](sources...)` | fill a `T` from defaults and sources, validate it |
+| `File(path, decode)` | read a file with your decoder |
+| `OptionalFile(path, decode)` | like `File`, but a missing file is fine |
+| `Expand(decode, lookup)` | wrap a decoder to expand `${NAME}` first |
+| `Env(prefix)` | read environment variables |
+| `Lookup(prefix, lookup)` | like `Env`, from a function, for tests |
+| `Flags(fs, args)` | define and parse command-line flags |
+| `Fields[T]()` | list the configuration fields and their tags |
+| `Redact(cfg)` | a `slog.Value` with the secrets hidden |
+| `FieldError` | one problem: field path, source, cause |
+
+## Works with
+
+conf imports no other Luminyra library; it works with them through standard interfaces.
+
+- **[sl](https://github.com/luminyra/sl):** `conf.Redact(cfg)` is a `slog.Value`, so it goes through any handler `sl` builds. `sl.Redact(keys...)` can hide sensitive keys a second time, by name.
+- **[errs](https://github.com/luminyra/errs):** `Load` returns a standard error. Add context with `errs.Wrap(err, "load config")`, and read a field with `errors.AsType[*conf.FieldError]`.
+- **[coll](https://github.com/luminyra/coll):** `conf.Fields[T]()` is an `iter.Seq[conf.Field]`; filter or group it with `coll`, for example to list every required or secret field.
+- **[serve](https://github.com/luminyra/serve):** `serve.Config` carries conf tags. Load it with `conf.Load` and pass it to `serve.New`, which logs it with `conf.Redact`.
+
+```go
+cfg, err := conf.Load[Config](conf.Env("APP"))
+if err != nil {
+	return errs.Wrap(err, "load config")
+}
+logger.Info("config loaded", "config", conf.Redact(cfg)) // logger built with sl
+```
+
+## Versioning
+
+conf follows [semantic versioning](https://semver.org). Until v1.0.0, a minor release may change the API; every change is listed in the [changelog](CHANGELOG.md). It supports the two most recent Go releases, starting with Go 1.27.
+
+## Contributing
+
+Questions, bug reports and pull requests are welcome. See the [contributing guide](https://github.com/luminyra/.github/blob/main/CONTRIBUTING.md), and report security issues as described in the [security policy](https://github.com/luminyra/.github/blob/main/SECURITY.md).
+
+conf was inspired by [ardanlabs/conf](https://github.com/ardanlabs/conf), [caarlos0/env](https://github.com/caarlos0/env) and [kelseyhightower/envconfig](https://github.com/kelseyhightower/envconfig). It is released under the [MIT License](LICENSE).
