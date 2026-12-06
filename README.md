@@ -53,7 +53,7 @@ conf requires Go 1.27 or later and has no dependencies.
 
 ## Getting started
 
-The program below reads an optional JSON file, the environment under the `APP` prefix and the command line. Copy it into `main.go` and run it with `APP_DATABASE_URL=postgres://db/app go run . -workers 8`:
+The order service below reads an optional JSON file, the environment under the `APP` prefix and the command line. Copy it into `main.go` and run it with `APP_DATABASE_URL=postgres://db/orders go run . -workers 8`:
 
 ```go
 package main
@@ -75,7 +75,7 @@ type Config struct {
 	DatabaseURL string        `json:"database_url" env:"DATABASE_URL" required:"true" secret:"true" usage:"Postgres URL"`
 	Workers     int           `json:"workers" env:"WORKERS" flag:"workers" default:"4" usage:"number of workers"`
 	Timeout     time.Duration `json:"timeout" env:"TIMEOUT" default:"30s"`
-	Tags        []string      `json:"tags" env:"TAGS"`
+	Regions     []string      `json:"regions" env:"REGIONS"`
 }
 
 func main() {
@@ -114,7 +114,7 @@ func decodeJSON(data []byte, v any) error {
 It logs:
 
 ```text
-INFO config loaded config.Addr=:8080 config.DatabaseURL=*** config.Workers=8 config.Timeout=30s config.Tags=[]
+INFO config loaded config.Addr=:8080 config.DatabaseURL=*** config.Workers=8 config.Timeout=30s config.Regions=[]
 ```
 
 Three things to notice:
@@ -188,6 +188,8 @@ for f := range conf.Fields[Config]() {
 	fmt.Printf("# %s\nAPP_%s=%s\n", f.Usage, f.Env, f.Default)
 }
 ```
+
+The [order service CLI](examples/cli/main.go) reads environment variables and flags. Run `ORDERS_WORKERS=8 go run ./examples/cli -addr :9090` from the checkout.
 
 [`examples/envexample`](examples/envexample/main.go) writes both a `.env.example` and a Markdown table.
 

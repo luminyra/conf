@@ -41,7 +41,8 @@ cover: ## Run shuffled race tests and check library coverage against COVER_MIN p
 bench: ## Run benchmarks (BENCH=regexp, COUNT=runs) and save them to bench.txt
 	$(GO) test -run='^$$' -bench='$(BENCH)' -benchmem -count=$(COUNT) . | tee bench.txt
 
-examples: ## Run every program in examples/
+examples: ## Check package examples and run the standalone commands
+	$(GO) test -count=1 -run='^Example' ./...
 	@for dir in examples/*/; do echo "== $$dir"; $(GO) run "./$$dir" || exit 1; done
 
 check: fmt-check tidy vet cover examples ## Run the same checks as CI
