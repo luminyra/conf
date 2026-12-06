@@ -63,6 +63,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"log/slog"
 	"os"
 	"time"
@@ -79,6 +80,7 @@ type Config struct {
 }
 
 func main() {
+	log.SetFlags(0) // Keep the example log independent of the current time.
 	cfg, err := conf.Load[Config](
 		conf.OptionalFile("app.json", conf.Expand(decodeJSON, os.LookupEnv)),
 		conf.Env("APP"), // APP_ADDR, APP_DATABASE_URL, APP_DATABASE_URL_FILE...
@@ -111,7 +113,7 @@ func decodeJSON(data []byte, v any) error {
 }
 ```
 
-It logs:
+It writes this record to standard error.
 
 ```text
 INFO config loaded config.Addr=:8080 config.DatabaseURL=*** config.Workers=8 config.Timeout=30s config.Regions=[]
