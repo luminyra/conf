@@ -6,7 +6,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Planned version: v0.1.1.
+## [0.1.1] - 2026-12-09
+
+Released as `v0.1.1` and `consul/v0.1.0`.
 
 ### Changed
 
