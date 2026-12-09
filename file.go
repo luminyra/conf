@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"slices"
 	"strings"
+
+	"github.com/luminyra/coll"
 )
 
 // File returns a [Source] that reads the file at path and passes its
@@ -114,12 +115,12 @@ func expand(data []byte, lookup func(string) (string, bool)) ([]byte, error) {
 		data = data[i+3+end:]
 		if value, ok := lookup(name); ok {
 			out = append(out, value...)
-		} else if !slices.Contains(undefined, name) {
+		} else {
 			undefined = append(undefined, name)
 		}
 	}
 	if len(undefined) > 0 {
-		return nil, fmt.Errorf("undefined variables: %s", strings.Join(undefined, ", "))
+		return nil, fmt.Errorf("undefined variables: %s", strings.Join(coll.Uniq(undefined), ", "))
 	}
 	return out, nil
 }

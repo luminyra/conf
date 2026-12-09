@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+
+	"github.com/luminyra/coll"
+	"github.com/luminyra/fp"
 )
 
 // Source applies one layer of configuration to cfg, a non-nil pointer to the
@@ -41,11 +44,10 @@ func Load[T any](sources ...Source) (T, error) {
 
 	var errs []error
 	for _, f := range fields {
-		if !f.hasDefault {
-			continue
-		}
-		if err := f.parse(rv, f.def, "default", ""); err != nil {
-			errs = append(errs, err)
+		if def, ok := f.def.Get(); ok {
+			if err := f.parse(rv, def, "default", ""); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
 	for _, source := range sources {
@@ -55,10 +57,11 @@ func Load[T any](sources ...Source) (T, error) {
 		}
 		errs = appendFlat(errs, err)
 	}
-	for _, f := range fields {
-		if f.required && isZero(rv.FieldByIndex(f.index)) {
-			errs = append(errs, &FieldError{Path: f.path, Source: "required", Err: errMissing})
-		}
+	missing := coll.From(fields).Filter(func(f field) bool {
+		return f.required && isZero(rv.FieldByIndex(f.index))
+	})
+	for f := range missing.Iter() {
+		errs = append(errs, &FieldError{Path: f.path, Source: "required", Err: errMissing})
 	}
 	errs = validate(rv, "", true, errs)
 	return cfg, errors.Join(errs...)
@@ -119,16 +122,15 @@ func (e *FieldError) Unwrap() error { return e.Err }
 // field is a configuration field: a leaf of the struct tree that carries at
 // least one conf tag.
 type field struct {
-	path       string
-	index      []int
-	typ        reflect.Type
-	env        string
-	flag       string
-	def        string
-	hasDefault bool
-	usage      string
-	required   bool
-	secret     bool
+	path     string
+	index    []int
+	typ      reflect.Type
+	env      string
+	flag     string
+	def      fp.Option[string]
+	usage    string
+	required bool
+	secret   bool
 }
 
 // parse parses s into the field of v and returns an error for source. The
@@ -168,8 +170,8 @@ func collect(t reflect.Type, prefix string, index []int, fields *[]field) {
 			required: sf.Tag.Get("required") == "true",
 			secret:   sf.Tag.Get("secret") == "true",
 		}
-		f.def, f.hasDefault = sf.Tag.Lookup("default")
-		valueTagged := f.env != "" || f.flag != "" || f.hasDefault
+		f.def = fp.OptionOf(sf.Tag.Lookup("default"))
+		valueTagged := f.env != "" || f.flag != "" || f.def.IsSome()
 
 		if sf.Type.Kind() == reflect.Struct && !leaf(sf.Type) && !valueTagged {
 			if sf.Anonymous {

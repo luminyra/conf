@@ -18,13 +18,14 @@
 //
 // There is no global state, no hot reload and no Get("key"): the program
 // reads its configuration as ordinary struct fields, and restarts to change
-// it. conf depends on the standard library alone.
+// it. conf depends only on the standard library and Luminyra foundation libraries.
 //
 // # Sources and precedence
 //
 // [Load] sets the default tags first and then applies each [Source] in
 // order, a later one overriding an earlier one. The usual order is
-// defaults, then a file, then the environment, then flags:
+// defaults, then a file, then the environment, then flags. An optional remote
+// source lives in the consul submodule and precedes the local file:
 //
 //   - [File] and [OptionalFile] take a decoder from the caller. The json,
 //     toml and yaml packages in github.com/luminyra/codec each provide an

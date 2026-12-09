@@ -35,7 +35,7 @@ func Fields[T any]() iter.Seq[Field] {
 				Type:     f.typ.String(),
 				Env:      f.env,
 				Flag:     f.flag,
-				Default:  f.def,
+				Default:  f.def.OrZero(),
 				Usage:    f.usage,
 				Required: f.required,
 				Secret:   f.secret,
