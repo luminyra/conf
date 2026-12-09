@@ -11,7 +11,7 @@ conf loads your program's configuration into a plain Go struct, from defaults, a
 
 - **One struct, typed.** Tags on the fields say where each value comes from. After `Load`, configuration is ordinary field access: no `Get("key")`, no global state.
 - **Layers you choose.** `File`, `Env` and `Flags` are sources applied in the order you pass them, each overriding the last. A source is just a `func(cfg any) error`.
-- **Any file format, no dependencies.** Your application supplies the decoder. The Luminyra `codec` packages provide strict JSON, TOML and YAML decoding. conf itself uses the standard library alone.
+- **Bring your own decoder.** Your application supplies the decoder. The Luminyra `codec` packages provide strict JSON, TOML and YAML decoding. The core uses the standard library and Luminyra foundation libraries.
 - **Secrets done right.** `NAME_FILE` reads a secret mounted as a file, `secret:"true"` hides a field in logs and in the flag help, and `${NAME}` references in files expand only when you ask with `Expand`.
 - **Every problem in one run.** A typo in an environment variable, a missing required value and a failed `Validate` all come back together, each as a `*FieldError` that names the field and its source.
 - **Testable.** `Lookup` and `Expand` take a lookup function, so tests never touch the process environment.
@@ -35,13 +35,13 @@ How it compares to the libraries you may know:
 
 | Library | Choose it when | conf instead |
 | --- | --- | --- |
-| [viper](https://github.com/spf13/viper) | you need hot reload, remote stores (etcd, Consul) or key-based access | is typed, has no globals and no dependencies |
+| [viper](https://github.com/spf13/viper) | you need hot reload, remote stores (etcd, Consul) or key-based access | uses typed fields, local state and Luminyra foundation libraries |
 | [koanf](https://github.com/knadh/koanf) | you need many providers and parsers in a modular tree of keys | fills your struct directly from tags, without a key tree |
 | [ardanlabs/conf](https://github.com/ardanlabs/conf) | you like one combined `conf` tag and its generated help | uses separate `env`, `flag` and `default` tags, reads files, and reports all errors at once |
 | [kelseyhightower/envconfig](https://github.com/kelseyhightower/envconfig) | you only need environment variables | adds files, flags, `_FILE` secrets and redacted logging |
 | [caarlos0/env](https://github.com/caarlos0/env) | you only need environment variables, with many options | adds files and flags, and uses generics for `Load[T]` |
 
-conf does not watch files, reload configuration, or talk to remote configuration stores. If your program must change its configuration without restarting, it is not the right tool.
+The optional `conf/consul` module reads a document at startup. Place its source before the local file so operators can override remote settings. If your program must change its configuration without restarting, it is not the right tool.
 
 ## Install
 
@@ -49,11 +49,11 @@ conf does not watch files, reload configuration, or talk to remote configuration
 go get github.com/luminyra/conf
 ```
 
-conf requires Go 1.27 or later and has no dependencies.
+conf requires Go 1.27 or later and depends only on the standard library and the Luminyra foundation libraries `coll` and `fp`.
 
 ## Getting started
 
-The program below reads an optional JSON file, the environment under the `APP` prefix and the command line. Copy it into `main.go` and run it with `APP_DATABASE_URL=postgres://db/app go run . -workers 8`:
+The order service below reads an optional JSON file, the environment under the `APP` prefix and the command line. Copy it into `main.go` and run it with `APP_DATABASE_URL=postgres://db/orders go run . -workers 8`:
 
 ```go
 package main
@@ -63,6 +63,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"log/slog"
 	"os"
 	"time"
@@ -75,10 +76,11 @@ type Config struct {
 	DatabaseURL string        `json:"database_url" env:"DATABASE_URL" required:"true" secret:"true" usage:"Postgres URL"`
 	Workers     int           `json:"workers" env:"WORKERS" flag:"workers" default:"4" usage:"number of workers"`
 	Timeout     time.Duration `json:"timeout" env:"TIMEOUT" default:"30s"`
-	Tags        []string      `json:"tags" env:"TAGS"`
+	Regions     []string      `json:"regions" env:"REGIONS"`
 }
 
 func main() {
+	log.SetFlags(0) // Keep the example log independent of the current time.
 	cfg, err := conf.Load[Config](
 		conf.OptionalFile("app.json", conf.Expand(decodeJSON, os.LookupEnv)),
 		conf.Env("APP"), // APP_ADDR, APP_DATABASE_URL, APP_DATABASE_URL_FILE...
@@ -111,10 +113,10 @@ func decodeJSON(data []byte, v any) error {
 }
 ```
 
-It logs:
+It writes this record to standard error.
 
 ```text
-INFO config loaded config.Addr=:8080 config.DatabaseURL=*** config.Workers=8 config.Timeout=30s config.Tags=[]
+INFO config loaded config.Addr=:8080 config.DatabaseURL=*** config.Workers=8 config.Timeout=30s config.Regions=[]
 ```
 
 Three things to notice:
@@ -188,6 +190,8 @@ for f := range conf.Fields[Config]() {
 	fmt.Printf("# %s\nAPP_%s=%s\n", f.Usage, f.Env, f.Default)
 }
 ```
+
+The [order service CLI](examples/cli/main.go) reads environment variables and flags. Run `ORDERS_WORKERS=8 go run ./examples/cli -addr :9090` from the checkout.
 
 [`examples/envexample`](examples/envexample/main.go) writes both a `.env.example` and a Markdown table.
 

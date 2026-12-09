@@ -6,6 +6,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Planned version: v0.1.1.
+
+### Changed
+
+- Use `coll` and `fp` internally. The public API and behavior are unchanged.
+
+### Added
+
+- The independent `conf/consul` module loads one remote configuration document at startup.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added
