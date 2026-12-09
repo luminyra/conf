@@ -1,9 +1,8 @@
-// Command cli reads its configuration from environment variables and
-// command-line flags, with the flags taking precedence, and prints a help
-// text that shows each flag's effective default.
+// Command cli prints the effective configuration of the order service.
+// Flags override environment variables, which override the struct defaults.
 //
-//	go run ./examples/cli -count 3 -greeting hi world
-//	GREET_COUNT=5 go run ./examples/cli -h
+//	ORDERS_WORKERS=8 go run ./examples/cli -addr :9090
+//	ORDERS_PAYMENT_TIMEOUT=2s go run ./examples/cli -h
 package main
 
 import (
@@ -11,59 +10,27 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/luminyra/conf"
 )
 
-// region: config
-// Config is the command's configuration. The env tags are read under the
-// GREET prefix; the flag tags define the flags.
+// Config holds the order service settings exposed on the command line.
 type Config struct {
-	Greeting string        `env:"GREETING" flag:"greeting" default:"hello" usage:"word to greet with"`
-	Count    int           `env:"COUNT" flag:"count" default:"1" usage:"how many times to greet"`
-	Shout    bool          `env:"SHOUT" flag:"shout" usage:"greet in capitals"`
-	Pause    time.Duration `env:"PAUSE" flag:"pause" default:"0s" usage:"pause between greetings"`
+	Addr           string        `env:"ADDR" flag:"addr" default:":8080" usage:"listen address"`
+	Workers        int           `env:"WORKERS" flag:"workers" default:"4" usage:"number of order workers"`
+	PaymentTimeout time.Duration `env:"PAYMENT_TIMEOUT" flag:"payment-timeout" default:"3s" usage:"payment gateway timeout"`
 }
 
-// endregion
-
 func main() {
-	// region: load
-	fs := flag.NewFlagSet("greet", flag.ContinueOnError)
-	cfg, err := conf.Load[Config](
-		conf.Env("GREET"),
-		conf.Flags(fs, os.Args[1:]), // last, so the command line wins
-	)
+	fs := flag.NewFlagSet("orders", flag.ContinueOnError)
+	cfg, err := conf.Load[Config](conf.Env("ORDERS"), conf.Flags(fs, os.Args[1:]))
 	if errors.Is(err, flag.ErrHelp) {
-		return // fs already printed the help
+		return
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	// endregion
-
-	names := fs.Args() // positional arguments stay with the FlagSet
-	if len(names) == 0 {
-		names = []string{"gopher"}
-	}
-	for i := range cfg.Count {
-		if i > 0 {
-			time.Sleep(cfg.Pause)
-		}
-		line := fmt.Sprintf("%s, %s!", cfg.Greeting, strings.Join(names, " and "))
-		if cfg.Shout {
-			line = strings.ToUpper(line)
-		}
-		fmt.Println(line)
-	}
-
-	// region: help
-	// The same FlagSet prints the help, with the defaults conf filled in.
-	fmt.Println()
-	fs.SetOutput(os.Stdout)
-	fs.Usage()
-	// endregion
+	fmt.Printf("listen=%s workers=%d payment-timeout=%s\n", cfg.Addr, cfg.Workers, cfg.PaymentTimeout)
 }
