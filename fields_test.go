@@ -171,3 +171,60 @@ func TestRedactLazy(t *testing.T) {
 		t.Fatal("unexpected level")
 	}
 }
+
+type client struct {
+	ID     string
+	Secret string `json:"client_secret" secret:"true"`
+}
+
+// list is a recursive type, to check that the walks over types end.
+type list []list
+
+func TestRedactCollections(t *testing.T) {
+	cfg := struct {
+		Clients  []client
+		Ptrs     []*client
+		Fixed    [1]client
+		ByName   map[string]client
+		Nested   map[string][]client
+		Any      any
+		Anys     []any
+		Lists    list
+		Scalars  []any
+		Grid     [][]int
+		Times    []time.Duration
+		None     []client
+		Counters map[int]int
+	}{
+		Clients:  []client{{"a", "TOPSECRET1"}, {"b", ""}},
+		Ptrs:     []*client{{"c", "TOPSECRET2"}, nil},
+		Fixed:    [1]client{{"d", "TOPSECRET3"}},
+		ByName:   map[string]client{"y": {"y", "TOPSECRET4"}, "x": {"x", "TOPSECRET5"}},
+		Nested:   map[string][]client{"n": {{"n", "TOPSECRET6"}}},
+		Any:      &client{"e", "TOPSECRET7"},
+		Anys:     []any{1, client{"f", "TOPSECRET8"}, nil},
+		Lists:    list{{}},
+		Scalars:  []any{"a", []int{1}, nil},
+		Grid:     [][]int{{1, 2}},
+		Times:    []time.Duration{time.Second},
+		None:     []client{},
+		Counters: map[int]int{1: 2},
+	}
+	got := logText(t, "c", Redact(cfg))
+	want := `msg=cfg c.Clients.0.ID=a c.Clients.0.Secret=*** c.Clients.1.ID=b c.Clients.1.Secret="" ` +
+		`c.Ptrs.0.ID=c c.Ptrs.0.Secret=*** c.Ptrs.1=<nil> c.Fixed.0.ID=d c.Fixed.0.Secret=*** ` +
+		`c.ByName.x.ID=x c.ByName.x.Secret=*** c.ByName.y.ID=y c.ByName.y.Secret=*** ` +
+		`c.Nested.n.0.ID=n c.Nested.n.0.Secret=*** c.Any.ID=e c.Any.Secret=*** ` +
+		`c.Anys.0=1 c.Anys.1.ID=f c.Anys.1.Secret=*** c.Anys.2=<nil> c.Lists=[[]] c.Scalars="[a [1] <nil>]" ` +
+		`c.Grid="[[1 2]]" c.Times=[1s] c.None=[] c.Counters=map[1:2]`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	if strings.Contains(got, "TOPSECRET") {
+		t.Error("secret leaked from a collection")
+	}
+	got = logText(t, "c", Program{Keys: "json"}.Redact(struct{ Clients []client }{[]client{{"a", "s"}}}))
+	if want := "msg=cfg c.Clients.0.ID=a c.Clients.0.client_secret=***"; got != want {
+		t.Errorf("Program.Redact: got %s, want %s", got, want)
+	}
+}

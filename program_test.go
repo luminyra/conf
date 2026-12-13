@@ -324,6 +324,40 @@ func TestProgramSecretNames(t *testing.T) {
 	}
 }
 
+func TestProgramSecretNamesInCollections(t *testing.T) {
+	type embedded struct {
+		Salt string `json:"salt" secret:"true"`
+	}
+	type other struct {
+		Code string `json:"code" secret:"true"`
+	}
+	type config struct {
+		embedded
+		Clients []client           `json:"clients"`
+		ByName  map[string]*client `json:"by_name"`
+		Fixed   [1]struct {
+			PIN int `json:"pin" secret:"true"`
+		}
+		Lists  list
+		Level  slog.Level
+		Hidden struct {
+			Inner string `json:"inner" secret:"true"`
+		} `json:"hidden" secret:"true"`
+		private struct {
+			Key string `json:"key" secret:"true"`
+		}
+		other `json:"other"`
+	}
+	got := Program{Name: "app", Keys: "json"}.SecretNames[config]()
+	if want := []string{"salt", "client_secret", "pin", "hidden", "inner"}; !slices.Equal(got, want) {
+		t.Fatalf("SecretNames = %q, want %q", got, want)
+	}
+	got = Program{Name: "app"}.SecretNames[config]()
+	if want := []string{"Salt", "Secret", "PIN", "Hidden", "Inner", "Code"}; !slices.Equal(got, want) {
+		t.Fatalf("SecretNames without Keys = %q, want %q", got, want)
+	}
+}
+
 type vetoPool struct {
 	Size    int `json:"size" default:"4"`
 	MaxIdle int `json:"max_idle" default:"8"`

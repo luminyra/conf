@@ -6,6 +6,8 @@ import (
 	"iter"
 	"log/slog"
 	"reflect"
+	"slices"
+	"strconv"
 )
 
 // Field describes one configuration field, as [Fields] reports it.
@@ -55,7 +57,9 @@ func Fields[T any]() iter.Seq[Field] {
 //
 // The value is a group keyed by Go field name. A nested struct is a nested
 // group, and an embedded struct's fields are flattened into the outer group.
-// A secret field shows as "***" when it is set and as "" when it is zero, so
+// A slice, array or map that holds structs is a group of its elements, keyed
+// by index or by map key in sorted order, so the secrets inside them stay
+// hidden too; one of other values logs as itself. A secret field shows as "***" when it is set and as "" when it is zero, so
 // the log still shows whether it was set. Other fields log as their
 // [slog.LogValuer] or [fmt.Stringer] form, or as themselves.
 //
@@ -122,7 +126,7 @@ func redactValue(v reflect.Value, keys string, secret bool) slog.Value {
 	case secret:
 		return slog.StringValue("***")
 	}
-	if v.Kind() == reflect.Pointer {
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
 		if v.IsNil() {
 			return slog.AnyValue(nil)
 		}
@@ -134,10 +138,125 @@ func redactValue(v reflect.Value, keys string, secret bool) slog.Value {
 	if lv, ok := logForm(v); ok {
 		return lv
 	}
-	if v.Kind() == reflect.Struct && !leaf(v.Type()) {
-		return slog.GroupValue(redactAttrs(v, keys, nil)...)
+	switch v.Kind() {
+	case reflect.Struct:
+		if !leaf(v.Type()) {
+			return slog.GroupValue(redactAttrs(v, keys, nil)...)
+		}
+	case reflect.Slice, reflect.Array:
+		// A list that holds structs is a group keyed by index, so the
+		// secret fields inside its elements stay hidden.
+		if holdsGroups(v) {
+			attrs := make([]slog.Attr, v.Len())
+			for i := range v.Len() {
+				attrs[i] = slog.Attr{Key: strconv.Itoa(i), Value: redactValue(v.Index(i), keys, false)}
+			}
+			return slog.GroupValue(attrs...)
+		}
+	case reflect.Map:
+		// A map that holds structs is a group keyed by the map keys in
+		// sorted order.
+		if holdsGroups(v) {
+			attrs := make([]slog.Attr, 0, v.Len())
+			for k, e := range v.Seq2() {
+				attrs = append(attrs, slog.Attr{Key: fmt.Sprint(k.Interface()), Value: redactValue(e, keys, false)})
+			}
+			slices.SortStableFunc(attrs, func(a, b slog.Attr) int { return cmp.Compare(a.Key, b.Key) })
+			return slog.GroupValue(attrs...)
+		}
 	}
 	return slog.AnyValue(v.Interface())
+}
+
+// holdsGroups reports whether v holds a struct that [Redact] walks into,
+// directly or through pointers, interfaces, slices, arrays and maps. Lists
+// and maps of other values keep the form slog gives them.
+func holdsGroups(v reflect.Value) bool {
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return false
+		}
+		v = v.Elem()
+	}
+	switch v.Kind() {
+	case reflect.Struct:
+		return !leaf(v.Type())
+	case reflect.Slice, reflect.Array, reflect.Map:
+		if !mayHoldGroups(v.Type().Elem(), map[reflect.Type]bool{}) {
+			return false
+		}
+		for _, e := range v.Seq2() {
+			if holdsGroups(e) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// mayHoldGroups reports whether a value of type t can hold a struct that
+// [Redact] walks into. seen holds the types already checked, so a
+// recursive type such as type list []list ends.
+func mayHoldGroups(t reflect.Type, seen map[reflect.Type]bool) bool {
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch t.Kind() {
+	case reflect.Struct:
+		return !leaf(t)
+	case reflect.Interface:
+		return true
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+		return mayHoldGroups(t.Elem(), seen)
+	}
+	return false
+}
+
+// secretNames appends the attribute names that [redact] gives the secret
+// fields of t and of the structs t holds, directly or through pointers,
+// slices, arrays and maps, depth first in declaration order, each name once.
+// With all set, t is held by a field tagged secret, and every field of t
+// is secret. seen holds the types already walked, so a recursive type ends.
+func secretNames(t reflect.Type, keys string, all bool, seen map[seenType]bool, names []string) []string {
+	if seen[seenType{t, all}] {
+		return names
+	}
+	seen[seenType{t, all}] = true
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+		return secretNames(t.Elem(), keys, all, seen, names)
+	case reflect.Struct:
+		if leaf(t) {
+			return names
+		}
+	default:
+		return names
+	}
+	for sf := range t.Fields() {
+		tagged := sf.Tag.Get("secret") == "true"
+		secret := all || tagged
+		name := ""
+		if keys != "" {
+			name, _ = fileKey(sf, keys)
+		}
+		switch {
+		case sf.IsExported():
+			if name := cmp.Or(name, sf.Name); secret && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		case !sf.Anonymous || name != "" || sf.Type.Kind() != reflect.Struct || tagged:
+			continue // not logged
+		}
+		names = secretNames(sf.Type, keys, secret, seen, names)
+	}
+	return names
+}
+
+// seenType is a type that secretNames walked, and whether it was all secret.
+type seenType struct {
+	t   reflect.Type
+	all bool
 }
 
 // logForm returns v in the form its own LogValue or String method gives, if

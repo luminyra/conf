@@ -22,6 +22,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `Redact` and `Program.Redact` hide the secret fields of structs held in slices, arrays, maps and interfaces, which they used to log in the clear. Such a collection logs as a group of its elements, keyed by index or by map key in sorted order; a collection of other values logs as before.
+- `Program.SecretNames` includes the secret fields of structs held in pointers, slices, arrays and maps, and names each field as `Program.Redact` logs it.
 - `Program.Load` reports a configuration field tagged `flag:"config"` as "flag already defined", like other flag clashes, instead of panicking, when `Decode` is set.
 
 ## [0.1.1] - 2026-12-09

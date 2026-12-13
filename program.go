@@ -134,7 +134,9 @@ func (p Program) Redact(cfg any) slog.Value { return redact(cfg, p.Keys) }
 // [Program.Redact] logs them: the last part of each key, such as
 // signing_keys for tokens.signing_keys. Give them to a log handler that
 // masks attributes by name, so a secret stays hidden when it is logged
-// outside the configuration too:
+// outside the configuration too. The names include the secret fields of
+// structs held in pointers, slices, arrays and maps, and every field inside
+// a struct field tagged secret:
 //
 //	sl.Redact(program.SecretNames[Config]()...)
 func (p Program) SecretNames[T any]() []string {
@@ -142,18 +144,7 @@ func (p Program) SecretNames[T any]() []string {
 	if t.Kind() != reflect.Struct {
 		return nil
 	}
-	var keys map[string]string
-	if p.Keys != "" {
-		keys = keyPaths(t, p.Keys)
-	}
-	var names []string
-	for _, f := range fieldsOf(t) {
-		key := cmp.Or(keys[f.path], f.path)
-		if name := key[strings.LastIndex(key, ".")+1:]; f.secret && !slices.Contains(names, name) {
-			names = append(names, name)
-		}
-	}
-	return names
+	return secretNames(t, p.Keys, false, map[seenType]bool{}, nil)
 }
 
 func (p Program) envPrefix() string {
