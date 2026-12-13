@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
+Released as `v0.2.0` and `consul/v0.2.0`.
+
 ### Added
 
 - A `Validate` method that returns a veto error has each field it names reported as a `FieldError` of its own, with the name in the new `FieldError.Field`, after the struct's path or key, such as `database.min_conns`. Any joined error with a `Field() string` method is reported the same way; conf does not import veto.
