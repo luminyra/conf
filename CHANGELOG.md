@@ -6,6 +6,19 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A `Validate` method that returns a veto error has each field it names reported as a `FieldError` of its own, with the name in the new `FieldError.Field`, after the struct's path or key, such as `database.min_conns`.
+- `Program` loads a service's configuration in one call: the file that `-config` names, then flags, and a `-h` that lists every setting with its usage, default, and whether it is required or secret. `Keys` names settings by their keys in the file, such as `database.url`, in the help and in errors. `Env` also reads the environment: `NAME_CONFIG`, `${VAR}` in the file, and `NAME_` variables.
+- Each error a `Validate` method joins is reported as a `FieldError` of its own.
+- `Program.Redact` logs a configuration like `Redact`, under the keys of the configuration file.
+- `Program.SecretNames[T]` returns the names of the secret fields as `Program.Redact` logs them, such as `signing_keys`, for a log handler that masks attributes by name.
+- `FieldError.Key` holds the field's key in the configuration file when `Program` knows it, and the message names the field by it.
+
+### Changed
+
+- An `env` tag on a nested struct prefixes the env tags of the fields inside it, so a library can ship a configuration section that a service embeds under its own name. Such a tag used to be reported as an unsupported type.
+
 ## [0.1.1] - 2026-12-09
 
 Released as `v0.1.1` and `consul/v0.1.0`.

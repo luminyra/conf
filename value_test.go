@@ -122,10 +122,8 @@ func TestSetErrors(t *testing.T) {
 }
 
 func TestUnsupportedTypes(t *testing.T) {
-	type nested struct{ A int }
 	type config struct {
 		Ch     chan int         `default:"x"`
-		Nested nested           `env:"NESTED"`
 		PP     **int            `flag:"pp"`
 		Slices [][]string       `env:"SLICES"`
 		Keys   map[int]string   `env:"KEYS"`
@@ -143,7 +141,7 @@ func TestUnsupportedTypes(t *testing.T) {
 		}
 		got = append(got, fe.Source+":"+fe.Path)
 	}
-	want := "default:Ch env:Nested env:Slices env:Keys env:Ptrs env:Fn env:Any env:Vals flag:PP"
+	want := "default:Ch env:Slices env:Keys env:Ptrs env:Fn env:Any env:Vals flag:PP"
 	if strings.Join(got, " ") != want {
 		t.Errorf("errors = %v\nwant %s", got, want)
 	}

@@ -399,3 +399,23 @@ func TestSecretValueHidden(t *testing.T) {
 		}
 	}
 }
+
+type joinedProblems struct {
+	A int `env:"A"`
+}
+
+func (joinedProblems) Validate() error {
+	return errors.Join(errors.New("first"), errors.New("second"))
+}
+
+// Each problem a Validate method joins gets a line, and a field path, of
+// its own.
+func TestValidateJoinedProblems(t *testing.T) {
+	_, err := Load[struct {
+		Section joinedProblems
+	}]()
+	fes := fieldErrors(t, err)
+	if len(fes) != 2 || fes[0].Path != "Section" || fes[1].Error() != "conf: Section (validate): second" {
+		t.Fatalf("errors = %v", err)
+	}
+}

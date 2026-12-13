@@ -127,6 +127,35 @@ Three things to notice:
 
 ## Common tasks
 
+### Load a service's configuration in one call
+
+```go
+cfg, err := conf.Program{Name: "orders", Decode: yaml.Unmarshal, Keys: "yaml"}.Load[Config](os.Args[1:])
+if errors.Is(err, flag.ErrHelp) {
+	os.Exit(0)
+}
+```
+
+`Program` wires the usual layers for a long-running service: the defaults, then the YAML file that `-config` names, then the flags tagged in `Config`. `orders -h` lists the flags and every setting of the file with its usage, default, and whether it is required or secret. With `Keys: "yaml"`, the help and the errors name settings by their keys, such as `database.url`, rather than their Go paths, and `program.Redact(cfg)` logs the configuration under those keys, with the secrets hidden. `program.SecretNames[Config]()` gives the names of the secret fields, such as `signing_keys`, so a log handler can mask them wherever else they appear.
+
+Set `Env: true` to read the environment as well: `ORDERS_CONFIG` then names the file when `-config` does not, `${NAME}` in the file is expanded from the environment, and the `ORDERS_` variables override the file. The help then lists the variables instead of the keys.
+
+### Reuse a configuration section
+
+Give a nested struct an `env` tag, and it prefixes the `env` tags inside it. A library can then ship its section, and a service can use it as often as it needs:
+
+```go
+type PoolConfig struct {
+	URL      string `yaml:"url" env:"URL" required:"true" secret:"true"`
+	MaxConns int    `yaml:"max_conns" env:"MAX_CONNS" default:"10"`
+}
+
+type Config struct {
+	Primary PoolConfig `yaml:"primary" env:"PRIMARY"` // APP_PRIMARY_URL, APP_PRIMARY_MAX_CONNS
+	Replica PoolConfig `yaml:"replica" env:"REPLICA"` // APP_REPLICA_URL, APP_REPLICA_MAX_CONNS
+}
+```
+
 ### Read secrets mounted as files
 
 Docker and Kubernetes mount secrets as files. For every env key, conf also looks for `KEY_FILE`:
@@ -172,7 +201,22 @@ func (c DBConfig) Validate() error {
 }
 ```
 
-`Load` calls it after all sources, nested structs first and the top level last, and reports its error as a `*FieldError` with `Source: "validate"`.
+`Load` calls it after all sources, nested structs first and the top level last, and reports its error as a `*FieldError` with `Source: "validate"`. Each error it joins with `errors.Join` is reported on its own.
+
+Write the checks with [veto](https://github.com/luminyra/veto) and each field is reported on its own line, named by its place in the configuration: `FieldError.Field` holds the name veto gave it, after the struct's own path or key.
+
+```go
+func (c DBConfig) Validate() error {
+	return veto.All(
+		veto.Field("max_conns", c.MaxConns, veto.Min(1)),
+		veto.Field("min_conns", c.MinConns, veto.Max(c.MaxConns)),
+	)
+}
+```
+
+```text
+conf: database.min_conns (validate): must be at most 10
+```
 
 ### Test without touching the environment
 
@@ -211,11 +255,11 @@ if fe, ok := errors.AsType[*conf.FieldError](err); ok {
   <a href="https://images.luminyra.dev/luminyra/github/conf/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/conf/demo.webp" alt="The worker count starts at 4. The file sets it to 6, the environment to 8, and the command line to 12. The listen address stays :8080 and the timeout stays 30s." width="760"></a>
 </p>
 
-**Tags** are read from exported fields; nested and embedded structs are walked. The tags alone name the keys: a nested struct adds no prefix, so `Server.Addr` tagged `env:"HTTP_ADDR"` is read from `APP_HTTP_ADDR`.
+**Tags** are read from exported fields; nested and embedded structs are walked. A nested struct adds to the environment variable names only the prefix its own `env` tag gives: `Server.Addr` tagged `env:"HTTP_ADDR"` is read from `APP_HTTP_ADDR`, and from `APP_SERVER_HTTP_ADDR` when `Server` is tagged `env:"SERVER"`.
 
 | Tag | Meaning |
 | --- | --- |
-| `env:"NAME"` | environment variable, without the prefix |
+| `env:"NAME"` | environment variable, without the prefix; on a nested struct, a prefix for the fields inside |
 | `flag:"name"` | command-line flag |
 | `default:"value"` | value set before the sources |
 | `required:"true"` | must not be zero after the sources |
@@ -249,6 +293,7 @@ conf runs once, at startup, so its cost is measured in microseconds and does not
 | Function | Purpose |
 | --- | --- |
 | `Load[T](sources...)` | fill a `T` from defaults and sources, validate it |
+| `Program{Name, Decode, Keys, Env}.Load[T](args)` | a service's file and flags, and with `Env` its environment, with `-config` and `-h` |
 | `File(path, decode)` | read a file with your decoder |
 | `OptionalFile(path, decode)` | like `File`, but a missing file is fine |
 | `Expand(decode, lookup)` | wrap a decoder to expand `${NAME}` first |
@@ -257,7 +302,9 @@ conf runs once, at startup, so its cost is measured in microseconds and does not
 | `Flags(fs, args)` | define and parse command-line flags |
 | `Fields[T]()` | list the configuration fields and their tags |
 | `Redact(cfg)` | a `slog.Value` with the secrets hidden |
-| `FieldError` | one problem: field path, source, cause |
+| `Program.Redact(cfg)` | like `Redact`, keyed as in the configuration file |
+| `Program.SecretNames[T]()` | the names of the secret fields, for a log handler that masks them |
+| `FieldError` | one problem: field path, key, source, cause |
 
 ## Works with
 

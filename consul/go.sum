@@ -1,2 +1,6 @@
-github.com/luminyra/conf v0.1.0 h1:TLrFAqkZJoQyLChoDcCiOjvsKEq3HvMEpgf7w7FnM68=
-github.com/luminyra/conf v0.1.0/go.mod h1:JvpNOxHGhc4lIx8/C9SuHqb8Ur7b79xp9ZTbznBkteI=
+github.com/luminyra/coll v0.1.1 h1:KcBJImCyr8E6689J76Q/M+gyWhgx3Zlk2hlB3uf1Uhc=
+github.com/luminyra/coll v0.1.1/go.mod h1:KMnbacqVKclcE2bJinFOmZBV95NnD1yRd6xuq/kY7iA=
+github.com/luminyra/conf v0.1.1 h1:CfF0q7vRjcnJE+LTLyYkG1KH+67pDCSfzA8acUcZ5TU=
+github.com/luminyra/conf v0.1.1/go.mod h1:jy4zKzUih2EvRYDwbJCbVO3zXa6U58E2ZDz5zyxlX7w=
+github.com/luminyra/fp v0.2.0 h1:nWIpHla+9Nr973LWCqbcbEjLcQHidRFDxisS19KvN+M=
+github.com/luminyra/fp v0.2.0/go.mod h1:PGgq34zIDXOg9MEN59SwlUvdlk0i7164DnqtDK+xYXA=

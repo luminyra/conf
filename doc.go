@@ -16,6 +16,12 @@
 //		conf.Flags(flag.CommandLine, os.Args[1:]),
 //	)
 //
+// [Program] wires the usual layers for a service in one call: the file
+// that -config names and the flags, and, when asked, the environment under
+// the program's name, with a -h that lists every setting:
+//
+//	cfg, err := conf.Program{Name: "app", Decode: yaml.Unmarshal, Keys: "yaml"}.Load[Config](os.Args[1:])
+//
 // There is no global state, no hot reload and no Get("key"): the program
 // reads its configuration as ordinary struct fields, and restarts to change
 // it. conf depends only on the standard library and Luminyra foundation libraries.
@@ -55,8 +61,11 @@
 //	usage:"text"     description for the flag help and Fields
 //
 // env:"-" and flag:"-" say explicitly that a field is not read. Fields of
-// nested and embedded structs are walked; the tags alone name the keys, so
-// nested structs add no prefix. A struct behind a pointer is not walked,
+// nested and embedded structs are walked. An env tag on such a struct
+// prefixes the env tags of the fields inside it, so a section type can be
+// reused: Primary and Replica of one PoolConfig type, tagged env:"PRIMARY"
+// and env:"REPLICA", read PRIMARY_URL and REPLICA_URL. Without the tag, a
+// nested struct adds no prefix. A struct behind a pointer is not walked,
 // because conf would have to allocate it and nil could no longer mean "not
 // configured"; give such a section a nested struct and an Enabled field
 // instead.
@@ -77,7 +86,9 @@
 // and so is an empty slice or map. Then every struct whose value or pointer
 // has a Validate() error method is checked, nested structs first and the
 // configuration itself last. An embedded struct's Validate is promoted, so it
-// is called once, through the struct that embeds it.
+// is called once, through the struct that embeds it. Each error a Validate
+// method joins, and each field a github.com/luminyra/veto error names, is
+// reported on its own, the latter with the field in [FieldError.Field].
 //
 // Load reports every problem at once, as an [errors.Join] of [*FieldError]
 // values; read one with errors.AsType[*conf.FieldError].

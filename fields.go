@@ -1,10 +1,12 @@
 package conf
 
 import (
+	"cmp"
 	"fmt"
 	"iter"
 	"log/slog"
 	"reflect"
+	"strings"
 )
 
 // Field describes one configuration field, as [Fields] reports it.
@@ -62,7 +64,11 @@ func Fields[T any]() iter.Seq[Field] {
 // not show, but builds the group only when a handler writes the record: a
 // record that the level filters out costs no reflection. A nil pointer gives
 // an empty group.
-func Redact(cfg any) slog.Value {
+func Redact(cfg any) slog.Value { return redact(cfg, "") }
+
+// redact implements [Redact] and [Program.Redact]: keys names the struct
+// tag that gives the attribute keys, or is empty for Go field names.
+func redact(cfg any, keys string) slog.Value {
 	v := reflect.ValueOf(cfg)
 	if v.Kind() == reflect.Pointer {
 		if v.IsNil() {
@@ -75,35 +81,45 @@ func Redact(cfg any) slog.Value {
 	}
 	snapshot := reflect.New(v.Type()).Elem()
 	snapshot.Set(v)
-	return slog.AnyValue(redacted{snapshot})
+	return slog.AnyValue(redacted{snapshot, keys})
 }
 
 // redacted builds the group for [Redact] when the record is written.
-type redacted struct{ v reflect.Value }
-
-func (r redacted) LogValue() slog.Value {
-	return slog.GroupValue(redactAttrs(r.v, nil)...)
+type redacted struct {
+	v    reflect.Value
+	keys string
 }
 
-func redactAttrs(v reflect.Value, attrs []slog.Attr) []slog.Attr {
+func (r redacted) LogValue() slog.Value {
+	return slog.GroupValue(redactAttrs(r.v, r.keys, nil)...)
+}
+
+func redactAttrs(v reflect.Value, keys string, attrs []slog.Attr) []slog.Attr {
 	for sf, fv := range v.Fields() {
 		if !sf.IsExported() && !sf.Anonymous {
 			continue
 		}
 		secret := sf.Tag.Get("secret") == "true"
-		if sf.Anonymous && sf.Type.Kind() == reflect.Struct && !leaf(sf.Type) && !secret {
-			attrs = redactAttrs(fv, attrs)
+		name := ""
+		if keys != "" {
+			name, _, _ = strings.Cut(sf.Tag.Get(keys), ",")
+			if name == "-" {
+				name = ""
+			}
+		}
+		if sf.Anonymous && name == "" && sf.Type.Kind() == reflect.Struct && !leaf(sf.Type) && !secret {
+			attrs = redactAttrs(fv, keys, attrs)
 			continue
 		}
 		if !sf.IsExported() {
 			continue
 		}
-		attrs = append(attrs, slog.Attr{Key: sf.Name, Value: redactValue(fv, secret)})
+		attrs = append(attrs, slog.Attr{Key: cmp.Or(name, sf.Name), Value: redactValue(fv, keys, secret)})
 	}
 	return attrs
 }
 
-func redactValue(v reflect.Value, secret bool) slog.Value {
+func redactValue(v reflect.Value, keys string, secret bool) slog.Value {
 	switch {
 	case secret && isZero(v):
 		return slog.StringValue("")
@@ -123,7 +139,7 @@ func redactValue(v reflect.Value, secret bool) slog.Value {
 		return lv
 	}
 	if v.Kind() == reflect.Struct && !leaf(v.Type()) {
-		return slog.GroupValue(redactAttrs(v, nil)...)
+		return slog.GroupValue(redactAttrs(v, keys, nil)...)
 	}
 	return slog.AnyValue(v.Interface())
 }

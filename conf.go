@@ -1,6 +1,7 @@
 package conf
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/luminyra/coll"
 	"github.com/luminyra/fp"
+	"github.com/luminyra/veto"
 )
 
 // Source applies one layer of configuration to cfg, a non-nil pointer to the
@@ -88,6 +90,8 @@ func appendFlat(errs []error, err error) []error {
 // source when Path is empty.
 type FieldError struct {
 	Path   string // Go field path, such as "Server.Timeout"; empty for a file or the top-level Validate
+	Key    string // the field's key in the configuration file, such as "server.timeout", when [Program] knows it
+	Field  string // the field inside Path that a Validate method named with veto, such as "addr"
 	Source string // "default", "env", "flag", "file", "required" or "validate"
 	Err    error
 
@@ -95,17 +99,23 @@ type FieldError struct {
 }
 
 // Error returns a message such as
-// conf: Server.Timeout (env SERVER_TIMEOUT): invalid duration "5x".
+// conf: Server.Timeout (env SERVER_TIMEOUT): invalid duration "5x". The
+// field is named by Key when it is set, and by Path otherwise, followed by
+// Field.
 func (e *FieldError) Error() string {
 	var b strings.Builder
 	b.WriteString("conf: ")
+	name := cmp.Or(e.Key, e.Path)
+	if e.Field != "" {
+		name = join(name, e.Field)
+	}
 	switch {
-	case e.Path == "":
+	case name == "":
 		b.WriteString(e.Source)
 	case e.key == "":
-		fmt.Fprintf(&b, "%s (%s)", e.Path, e.Source)
+		fmt.Fprintf(&b, "%s (%s)", name, e.Source)
 	default:
-		fmt.Fprintf(&b, "%s (%s %s)", e.Path, e.Source, e.key)
+		fmt.Fprintf(&b, "%s (%s %s)", name, e.Source, e.key)
 	}
 	b.WriteString(": ")
 	if e.Err != nil {
@@ -150,11 +160,14 @@ func (f field) parse(v reflect.Value, s, source, key string) error {
 // first in declaration order.
 func fieldsOf(t reflect.Type) []field {
 	var fields []field
-	collect(t, "", nil, &fields)
+	collect(t, "", "", nil, &fields)
 	return fields
 }
 
-func collect(t reflect.Type, prefix string, index []int, fields *[]field) {
+// collect appends the configuration fields of t. prefix is the Go path of
+// t, and envPrefix the env tags of the structs that hold it, joined with
+// underscores.
+func collect(t reflect.Type, prefix, envPrefix string, index []int, fields *[]field) {
 	for sf := range t.Fields() {
 		if !sf.IsExported() && !sf.Anonymous {
 			continue
@@ -171,16 +184,21 @@ func collect(t reflect.Type, prefix string, index []int, fields *[]field) {
 			secret:   sf.Tag.Get("secret") == "true",
 		}
 		f.def = fp.OptionOf(sf.Tag.Lookup("default"))
-		valueTagged := f.env != "" || f.flag != "" || f.def.IsSome()
 
-		if sf.Type.Kind() == reflect.Struct && !leaf(sf.Type) && !valueTagged {
+		// A struct with fields of its own is walked. Its env tag, if any,
+		// prefixes the env tags of the fields inside.
+		if sf.Type.Kind() == reflect.Struct && !leaf(sf.Type) && f.flag == "" && f.def.IsNone() {
+			path := f.path
 			if sf.Anonymous {
-				collect(sf.Type, prefix, idx, fields)
-			} else {
-				collect(sf.Type, f.path, idx, fields)
+				path = prefix
 			}
+			collect(sf.Type, path, joinEnv(envPrefix, f.env), idx, fields)
 			continue
 		}
+		if f.env != "" {
+			f.env = joinEnv(envPrefix, f.env)
+		}
+		valueTagged := f.env != "" || f.flag != "" || f.def.IsSome()
 		if !sf.IsExported() {
 			continue
 		}
@@ -188,6 +206,16 @@ func collect(t reflect.Type, prefix string, index []int, fields *[]field) {
 			*fields = append(*fields, f)
 		}
 	}
+}
+
+func joinEnv(prefix, name string) string {
+	switch {
+	case prefix == "":
+		return name
+	case name == "":
+		return prefix
+	}
+	return prefix + "_" + name
 }
 
 func join(prefix, name string) string {
@@ -243,7 +271,8 @@ func validate(v reflect.Value, path string, self bool, errs []error) []error {
 	return callValidate(v, path, errs)
 }
 
-// callValidate calls v's Validate method, if it has one. An unexported
+// callValidate calls v's Validate method, if it has one, and reports each
+// error it joins as a FieldError of its own. An unexported
 // embedded struct cannot be called through reflection; the struct embedding
 // it calls its promoted method instead.
 func callValidate(v reflect.Value, path string, errs []error) []error {
@@ -254,8 +283,21 @@ func callValidate(v reflect.Value, path string, errs []error) []error {
 	if !ok {
 		return errs
 	}
-	if err := val.Validate(); err != nil {
-		errs = append(errs, &FieldError{Path: path, Source: "validate", Err: err})
+	// Each error that Validate joins, and each field that veto names, is a
+	// problem of its own.
+	for _, err := range appendFlat(nil, val.Validate()) {
+		invalid, ok := errors.AsType[*veto.Error](err)
+		if !ok || invalid == nil {
+			errs = append(errs, &FieldError{Path: path, Source: "validate", Err: err})
+			continue
+		}
+		for _, v := range invalid.Violations {
+			only := &veto.Error{Violations: []veto.Violation{{Reason: v.Reason, Message: v.Message}}}
+			errs = append(errs, &FieldError{Path: path, Field: v.Field, Source: "validate", Err: only})
+		}
+		if invalid.Omitted > 0 {
+			errs = append(errs, &FieldError{Path: path, Source: "validate", Err: fmt.Errorf("and %d more problems", invalid.Omitted)})
+		}
 	}
 	return errs
 }
