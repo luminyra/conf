@@ -8,7 +8,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- A `Validate` method that returns a veto error has each field it names reported as a `FieldError` of its own, with the name in the new `FieldError.Field`, after the struct's path or key, such as `database.min_conns`.
+- A `Validate` method that returns a veto error has each field it names reported as a `FieldError` of its own, with the name in the new `FieldError.Field`, after the struct's path or key, such as `database.min_conns`. Any joined error with a `Field() string` method is reported the same way; conf does not import veto.
 - `Program` loads a service's configuration in one call: the file that `-config` names, then flags, and a `-h` that lists every setting with its usage, default, and whether it is required or secret. `Keys` names settings by their keys in the file, such as `database.url`, in the help and in errors. `Env` also reads the environment: `NAME_CONFIG`, `${VAR}` in the file, and `NAME_` variables.
 - Each error a `Validate` method joins is reported as a `FieldError` of its own.
 - `Program.Redact` logs a configuration like `Redact`, under the keys of the configuration file.

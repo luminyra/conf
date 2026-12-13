@@ -303,8 +303,8 @@ func TestProgramReportsVetoFields(t *testing.T) {
 	if fes[0].Path != "Pool" || fes[0].Field != "size" || fes[0].Key != "pool" {
 		t.Fatalf("first error %+v", fes[0])
 	}
-	if v, ok := errors.AsType[*veto.Error](fes[0]); !ok || v.Violations[0].Reason != "TOO_SMALL" || v.Violations[0].Field != "" {
-		t.Fatalf("the violation is lost: %+v", v)
+	if got := errors.Unwrap(fes[0]).Error(); got != "must be at least 1" {
+		t.Fatalf("the violation is lost: %q", got)
 	}
 	// Without file keys, the field follows the Go path.
 	_, err = Load[struct{ Pool vetoPool }]()
@@ -326,7 +326,7 @@ func (manyProblems) Validate() error {
 func TestValidateReportsOmittedVetoProblems(t *testing.T) {
 	_, err := Load[struct{ Many manyProblems }]()
 	fes := fieldErrors(t, err)
-	if len(fes) != 101 || fes[100].Error() != "conf: Many (validate): and 1 more problems" {
+	if len(fes) != 101 || fes[100].Error() != "conf: Many (validate): and 1 more" {
 		t.Fatalf("%d errors, last %v", len(fes), fes[len(fes)-1])
 	}
 }

@@ -19,8 +19,8 @@ func keyPaths(t reflect.Type, tag string) map[string]string {
 			if !sf.IsExported() && !sf.Anonymous {
 				continue
 			}
-			name, _, _ := strings.Cut(sf.Tag.Get(tag), ",")
-			if name == "-" {
+			name, omitted := fileKey(sf, tag)
+			if omitted {
 				continue
 			}
 			p, k := join(path, sf.Name), key
@@ -37,6 +37,17 @@ func keyPaths(t reflect.Type, tag string) map[string]string {
 	}
 	walk(t, "", "")
 	return keys
+}
+
+// fileKey returns the key that the struct tag named tag gives sf, the
+// tag's name before any comma, and whether the tag is "-". An empty name
+// means the Go field name, or, for an embedded struct, no level of its own.
+func fileKey(sf reflect.StructField, tag string) (name string, omitted bool) {
+	name, _, _ = strings.Cut(sf.Tag.Get(tag), ",")
+	if name == "-" {
+		return "", true
+	}
+	return name, false
 }
 
 // setKeys sets the Key of each [*FieldError] that err joins.

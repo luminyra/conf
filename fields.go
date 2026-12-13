@@ -6,7 +6,6 @@ import (
 	"iter"
 	"log/slog"
 	"reflect"
-	"strings"
 )
 
 // Field describes one configuration field, as [Fields] reports it.
@@ -102,10 +101,7 @@ func redactAttrs(v reflect.Value, keys string, attrs []slog.Attr) []slog.Attr {
 		secret := sf.Tag.Get("secret") == "true"
 		name := ""
 		if keys != "" {
-			name, _, _ = strings.Cut(sf.Tag.Get(keys), ",")
-			if name == "-" {
-				name = ""
-			}
+			name, _ = fileKey(sf, keys)
 		}
 		if sf.Anonymous && name == "" && sf.Type.Kind() == reflect.Struct && !leaf(sf.Type) && !secret {
 			attrs = redactAttrs(fv, keys, attrs)

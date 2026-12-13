@@ -10,7 +10,6 @@ import (
 
 	"github.com/luminyra/coll"
 	"github.com/luminyra/fp"
-	"github.com/luminyra/veto"
 )
 
 // Source applies one layer of configuration to cfg, a non-nil pointer to the
@@ -283,21 +282,15 @@ func callValidate(v reflect.Value, path string, errs []error) []error {
 	if !ok {
 		return errs
 	}
-	// Each error that Validate joins, and each field that veto names, is a
-	// problem of its own.
+	// Each error that Validate joins is a problem of its own, and so is each
+	// violation of a github.com/luminyra/veto error, which unwraps to one
+	// error per field with a Field method that names it.
 	for _, err := range appendFlat(nil, val.Validate()) {
-		invalid, ok := errors.AsType[*veto.Error](err)
-		if !ok || invalid == nil {
-			errs = append(errs, &FieldError{Path: path, Source: "validate", Err: err})
-			continue
+		fe := &FieldError{Path: path, Source: "validate", Err: err}
+		if named, ok := err.(interface{ Field() string }); ok {
+			fe.Field = named.Field()
 		}
-		for _, v := range invalid.Violations {
-			only := &veto.Error{Violations: []veto.Violation{{Reason: v.Reason, Message: v.Message}}}
-			errs = append(errs, &FieldError{Path: path, Field: v.Field, Source: "validate", Err: only})
-		}
-		if invalid.Omitted > 0 {
-			errs = append(errs, &FieldError{Path: path, Source: "validate", Err: fmt.Errorf("and %d more problems", invalid.Omitted)})
-		}
+		errs = append(errs, fe)
 	}
 	return errs
 }
