@@ -10,7 +10,8 @@ import (
 // keyPaths maps the Go path of every field and nested struct of t to its
 // key in a configuration file, as the struct tag named tag gives it: the
 // tag's name before any comma, else the Go field name. An embedded struct
-// without a name adds no level, as with encoding/json.
+// without a name adds no level, as with encoding/json; with one, it adds a
+// level to the keys but not to the Go paths.
 func keyPaths(t reflect.Type, tag string) map[string]string {
 	keys := make(map[string]string)
 	var walk func(t reflect.Type, path, key string)
@@ -23,14 +24,20 @@ func keyPaths(t reflect.Type, tag string) map[string]string {
 			if omitted {
 				continue
 			}
-			p, k := join(path, sf.Name), key
-			if sf.Anonymous && name == "" {
+			p, k := join(path, sf.Name), join(key, cmp.Or(name, sf.Name))
+			walked := walked(sf)
+			if sf.Anonymous && walked {
+				// The fields of an embedded struct have the Go paths of
+				// the struct that embeds it, as collect gives them; a
+				// name in the tag still adds a level to their keys.
 				p = path
+				if name == "" {
+					k = key
+				}
 			} else {
-				k = join(key, cmp.Or(name, sf.Name))
 				keys[p] = k
 			}
-			if sf.Type.Kind() == reflect.Struct && !leaf(sf.Type) {
+			if walked {
 				walk(sf.Type, p, k)
 			}
 		}

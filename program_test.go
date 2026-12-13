@@ -234,6 +234,38 @@ func TestKeyPaths(t *testing.T) {
 	if !reflect.DeepEqual(keys, want) {
 		t.Fatalf("keys = %v", keys)
 	}
+	// An embedded struct with a key adds a level to the keys only, since
+	// its fields keep the Go paths of the struct that embeds it.
+	keys = keyPaths(reflect.TypeFor[struct {
+		Inner `yaml:"server"`
+	}](), "yaml")
+	if want := map[string]string{"Port": "server.port"}; !reflect.DeepEqual(keys, want) {
+		t.Fatalf("keys = %v", keys)
+	}
+	// A struct with a default or flag tag is read as a value, as Load
+	// reads it, so its fields have no keys.
+	keys = keyPaths(reflect.TypeFor[struct {
+		Limit Inner `yaml:"limit" default:"x"`
+		Inner `yaml:"inner" flag:"inner"`
+	}](), "yaml")
+	if want := map[string]string{"Limit": "limit", "Inner": "inner"}; !reflect.DeepEqual(keys, want) {
+		t.Fatalf("keys = %v", keys)
+	}
+}
+
+func TestProgramKeysOfNamedEmbeddedStruct(t *testing.T) {
+	type Server struct {
+		Port int `json:"port" env:"PORT"`
+	}
+	type config struct {
+		Server `json:"server"`
+	}
+	p := Program{Name: "app", Keys: "json", Env: true, Lookup: mapLookup(map[string]string{"APP_PORT": "x"}), Output: io.Discard}
+	_, err := p.Load[config](nil)
+	fes := fieldErrors(t, err)
+	if len(fes) != 1 || fes[0].Key != "server.port" || !strings.HasPrefix(fes[0].Error(), "conf: server.port (env APP_PORT)") {
+		t.Fatalf("errors = %v", err)
+	}
 }
 
 func TestConfigArg(t *testing.T) {
