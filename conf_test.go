@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -416,6 +417,63 @@ func TestValidateJoinedProblems(t *testing.T) {
 	}]()
 	fes := fieldErrors(t, err)
 	if len(fes) != 2 || fes[0].Path != "Section" || fes[1].Error() != "conf: Section (validate): second" {
+		t.Fatalf("errors = %v", err)
+	}
+}
+
+func TestSecretStructMakesFieldsSecret(t *testing.T) {
+	type credentials struct {
+		User string `env:"USER"`
+		Pin  int    `env:"PIN"`
+		Note string
+	}
+	type config struct {
+		Admin credentials `json:"admin" env:"ADMIN" secret:"true"`
+		Guest credentials `json:"guest" env:"GUEST"`
+	}
+	var secrets []string
+	for f := range Fields[config]() {
+		if f.Secret {
+			secrets = append(secrets, f.Path)
+		}
+	}
+	if want := []string{"Admin.User", "Admin.Pin"}; !slices.Equal(secrets, want) {
+		t.Fatalf("secret fields = %v", secrets)
+	}
+	_, err := Load[config](Lookup("", mapLookup(map[string]string{"ADMIN_PIN": "s3cret", "GUEST_PIN": "visible"})))
+	msg := err.Error()
+	if strings.Contains(msg, "s3cret") || !strings.Contains(msg, "Admin.Pin (env ADMIN_PIN): invalid int (value hidden)") || !strings.Contains(msg, `"visible"`) {
+		t.Fatalf("errors = %s", msg)
+	}
+	names := Program{Name: "app", Keys: "json"}.SecretNames[config]()
+	if want := []string{"admin", "User", "Pin", "Note"}; !slices.Equal(names, want) {
+		t.Fatalf("SecretNames = %v", names)
+	}
+}
+
+func TestLeafTagsOnWalkedStruct(t *testing.T) {
+	type section struct {
+		URL string `json:"url" env:"URL"`
+	}
+	type config struct {
+		Database section `json:"database" env:"DB" required:"true"`
+		Cache    section `json:"cache" usage:"cache settings"`
+		section  `required:"true"`
+		Plain    section `json:"plain"`
+	}
+	_, err := Load[config]()
+	var got []string
+	for _, fe := range fieldErrors(t, err) {
+		if fe.Source != "tag" || !errors.Is(fe, errLeafTag) {
+			t.Errorf("%v", fe)
+		}
+		got = append(got, fe.Path)
+	}
+	if want := []string{"Database", "Cache", "section"}; !slices.Equal(got, want) {
+		t.Fatalf("paths = %v (%v)", got, err)
+	}
+	_, err = Program{Name: "app", Keys: "json"}.Load[config](nil)
+	if !strings.Contains(err.Error(), "conf: database (tag): only a field with a value can be tagged required or usage") {
 		t.Fatalf("errors = %v", err)
 	}
 }

@@ -18,6 +18,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Behavior change:** a `secret:"true"` tag on a nested struct makes every field inside it secret: `Fields` reports them as secret, their parse errors hide the value, the help marks them, and `Program.SecretNames` names them all. `Redact` already logged such a struct as `***`.
+- **Behavior change:** a `required` or `usage` tag on a nested or embedded struct whose fields are read, which used to be ignored, is reported by `Load` and `Program.Load` as a `FieldError` with `Source: "tag"`, naming the struct's path.
 - An `env` tag on a nested struct prefixes the env tags of the fields inside it, so a library can ship a configuration section that a service embeds under its own name. Such a tag used to be reported as an unsupported type.
 
 ### Fixed

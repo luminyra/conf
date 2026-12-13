@@ -41,9 +41,7 @@ func Load[T any](sources ...Source) (T, error) {
 	if rv.Kind() != reflect.Struct {
 		return cfg, fmt.Errorf("conf: Load needs a struct type, got %s", rv.Type())
 	}
-	fields := fieldsOf(rv.Type())
-
-	var errs []error
+	fields, errs := fieldsAndTagErrors(rv.Type())
 	for _, f := range fields {
 		if def, ok := f.def.Get(); ok {
 			if err := f.parse(rv, def, "default", ""); err != nil {
@@ -91,7 +89,7 @@ type FieldError struct {
 	Path   string // Go field path, such as "Server.Timeout"; empty for a file or the top-level Validate
 	Key    string // the field's key in the configuration file, such as "server.timeout", when [Program] knows it
 	Field  string // the field inside Path that a Validate method named with veto, such as "addr"
-	Source string // "default", "env", "flag", "file", "required" or "validate"
+	Source string // "default", "env", "flag", "file", "required", "validate", or "tag" for a misplaced tag
 	Err    error
 
 	key string // the environment variable or flag name, for the message
@@ -158,15 +156,36 @@ func (f field) parse(v reflect.Value, s, source, key string) error {
 // fieldsOf returns the configuration fields of the struct type t, depth
 // first in declaration order.
 func fieldsOf(t reflect.Type) []field {
-	var fields []field
-	collect(t, "", "", nil, &fields)
+	fields, _ := fieldsAndTagErrors(t)
 	return fields
 }
 
-// collect appends the configuration fields of t. prefix is the Go path of
-// t, and envPrefix the env tags of the structs that hold it, joined with
-// underscores.
-func collect(t reflect.Type, prefix, envPrefix string, index []int, fields *[]field) {
+// fieldsAndTagErrors is fieldsOf that also returns an error for each walked
+// struct tagged required or usage, which only fields with a value can be.
+func fieldsAndTagErrors(t reflect.Type) ([]field, []error) {
+	var (
+		fields []field
+		errs   []error
+	)
+	collect(t, "", "", nil, false, &fields, &errs)
+	return fields, errs
+}
+
+var errLeafTag = errors.New("only a field with a value can be tagged required or usage, not a struct whose fields are read")
+
+// walked reports whether collect walks the fields of sf, a struct with
+// fields of its own and no flag or default tag, instead of reading a value
+// into it.
+func walked(sf reflect.StructField) bool {
+	_, hasDefault := sf.Tag.Lookup("default")
+	return sf.Type.Kind() == reflect.Struct && !leaf(sf.Type) && tagName(sf.Tag, "flag") == "" && !hasDefault
+}
+
+// collect appends the configuration fields of t, and to errs the misplaced
+// tags. prefix is the Go path of t, envPrefix the env tags of the structs
+// that hold it, joined with underscores, and secret whether one of them is
+// tagged secret, which makes every field inside secret.
+func collect(t reflect.Type, prefix, envPrefix string, index []int, secret bool, fields *[]field, errs *[]error) {
 	for sf := range t.Fields() {
 		if !sf.IsExported() && !sf.Anonymous {
 			continue
@@ -185,13 +204,17 @@ func collect(t reflect.Type, prefix, envPrefix string, index []int, fields *[]fi
 		f.def = fp.OptionOf(sf.Tag.Lookup("default"))
 
 		// A struct with fields of its own is walked. Its env tag, if any,
-		// prefixes the env tags of the fields inside.
-		if sf.Type.Kind() == reflect.Struct && !leaf(sf.Type) && f.flag == "" && f.def.IsNone() {
+		// prefixes the env tags of the fields inside, and its secret tag
+		// makes them secret.
+		if walked(sf) {
 			path := f.path
 			if sf.Anonymous {
 				path = prefix
 			}
-			collect(sf.Type, path, joinEnv(envPrefix, f.env), idx, fields)
+			if f.required || f.usage != "" {
+				*errs = append(*errs, &FieldError{Path: f.path, Source: "tag", Err: errLeafTag})
+			}
+			collect(sf.Type, path, joinEnv(envPrefix, f.env), idx, secret || f.secret, fields, errs)
 			continue
 		}
 		if f.env != "" {
@@ -202,6 +225,7 @@ func collect(t reflect.Type, prefix, envPrefix string, index []int, fields *[]fi
 			continue
 		}
 		if valueTagged || f.usage != "" || f.required || f.secret {
+			f.secret = f.secret || secret
 			*fields = append(*fields, f)
 		}
 	}

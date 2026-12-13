@@ -69,7 +69,9 @@
 // nested struct adds no prefix. A struct behind a pointer is not walked,
 // because conf would have to allocate it and nil could no longer mean "not
 // configured"; give such a section a nested struct and an Enabled field
-// instead.
+// instead. A secret tag on a nested struct makes every field inside it
+// secret. A required or usage tag on one is an error that Load reports:
+// only fields with a value can carry them.
 //
 // # Types
 //

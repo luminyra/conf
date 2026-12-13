@@ -273,10 +273,10 @@ if fe, ok := errors.AsType[*conf.FieldError](err); ok {
 | `flag:"name"` | command-line flag |
 | `default:"value"` | value set before the sources |
 | `required:"true"` | must not be zero after the sources |
-| `secret:"true"` | hidden by `Redact` and in the flag help |
+| `secret:"true"` | hidden by `Redact` and in the flag help; on a nested struct, every field inside is secret |
 | `usage:"text"` | description for the flag help and `Fields` |
 
-`env:"-"` and `flag:"-"` say explicitly that a field is not read.
+`env:"-"` and `flag:"-"` say explicitly that a field is not read. `required` and `usage` belong on fields with a value: on a nested struct whose fields are read, `Load` reports them as an error with `Source: "tag"`.
 
 **Values** are parsed in this order: a type whose pointer implements `encoding.TextUnmarshaler` (`netip.Addr`, `slog.Level`, your own types); `time.Duration`; strings, bools, decimal integers of every size, checked for overflow, and floats; slices of those, written `a,b,c`; `map[string]V`, written `k1=v1,k2=v2`; and pointers to those, allocated when set. A `[]byte` holds the raw text. A tag on a field of another type is an error, not a panic, and the error for a secret field never shows its value.
 
