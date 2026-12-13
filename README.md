@@ -150,6 +150,8 @@ program := conf.Program{
 cfg, err := program.Load[Config](os.Args[1:])
 ```
 
+A missing required setting is reported with what would set it, such as `conf: database.url (required): missing value; set ORDERS_DATABASE_URL or -database-url`.
+
 ### Reuse a configuration section
 
 Give a nested struct an `env` tag, and it prefixes the `env` tags inside it. A library can then ship its section, and a service can use it as often as it needs:

@@ -15,6 +15,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Program.SecretNames[T]` returns the names of the secret fields as `Program.Redact` logs them, such as `signing_keys`, for a log handler that masks attributes by name.
 - `FieldError.Key` holds the field's key in the configuration file when `Program` knows it, and the message names the field by it.
 - `Program.Sources` adds sources, such as `consul.KV`, after the defaults and before the file, so a remote document combines with `-config`, the environment, the flags and `-h`. `-h` does not run them.
+- `Program` names the environment variable and the flag that would set a missing required field, such as `missing value; set APP_DATABASE_URL or -database-url`.
 
 ### Changed
 

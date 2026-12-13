@@ -105,6 +105,36 @@ func TestProgramSources(t *testing.T) {
 	}
 }
 
+func TestProgramNamesWhatSetsAMissingField(t *testing.T) {
+	type config struct {
+		DatabaseURL string `json:"database_url" env:"DATABASE_URL" flag:"database-url" required:"true"`
+		Token       string `json:"token" flag:"token" required:"true"`
+		Name        string `json:"name" required:"true"`
+	}
+	p := Program{Name: "app", Keys: "json", Env: true, Lookup: mapLookup(nil), Output: io.Discard}
+	_, err := p.Load[config](nil)
+	var got []string
+	for _, fe := range fieldErrors(t, err) {
+		if !errors.Is(fe, errMissing) {
+			t.Errorf("%v does not wrap errMissing", fe)
+		}
+		got = append(got, fe.Error())
+	}
+	want := []string{
+		"conf: database_url (required): missing value; set APP_DATABASE_URL or -database-url",
+		"conf: token (required): missing value; set -token",
+		"conf: name (required): missing value",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("errors = %q", got)
+	}
+	// Without Env, the environment variable is not named.
+	p.Env = false
+	if _, err := p.Load[config](nil); !strings.Contains(err.Error(), "database_url (required): missing value; set -database-url\n") {
+		t.Fatalf("errors = %v", err)
+	}
+}
+
 func TestProgramConfigFlagClash(t *testing.T) {
 	type clash struct {
 		Config string `flag:"config"`

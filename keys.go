@@ -59,14 +59,18 @@ func fileKey(sf reflect.StructField, tag string) (name string, omitted bool) {
 
 // setKeys sets the Key of each [*FieldError] that err joins.
 func setKeys(err error, keys map[string]string) {
-	errs := []error{err}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		errs = joined.Unwrap()
-	}
-	for _, e := range errs {
+	for _, e := range flatten(err) {
 		var fe *FieldError
 		if errors.As(e, &fe) && fe.Path != "" {
 			fe.Key = keys[fe.Path]
 		}
 	}
+}
+
+// flatten returns the errors that err joins, or err alone.
+func flatten(err error) []error {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		return joined.Unwrap()
+	}
+	return []error{err}
 }

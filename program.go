@@ -117,10 +117,43 @@ func (p Program) Load[T any](args []string) (T, error) {
 	}
 	sources = append(sources, Flags(fs, args))
 	cfg, err := Load[T](sources...)
-	if err != nil && keys != nil {
-		setKeys(err, keys)
+	if err != nil {
+		if keys != nil {
+			setKeys(err, keys)
+		}
+		p.hintMissing(err, reflect.TypeFor[T](), prefix)
 	}
 	return cfg, err
+}
+
+// hintMissing adds to each missing required field in err the environment
+// variable and the flag that would set it, such as
+// "missing value; set APP_DATABASE_URL or -database-url".
+func (p Program) hintMissing(err error, t reflect.Type, prefix string) {
+	var byPath map[string]field
+	for _, e := range flatten(err) {
+		fe, ok := e.(*FieldError)
+		if !ok || fe.Source != "required" {
+			continue
+		}
+		if byPath == nil {
+			byPath = make(map[string]field)
+			for _, f := range fieldsOf(t) {
+				byPath[f.path] = f
+			}
+		}
+		f := byPath[fe.Path]
+		var names []string
+		if p.Env && f.env != "" {
+			names = append(names, prefix+"_"+f.env)
+		}
+		if f.flag != "" {
+			names = append(names, "-"+f.flag)
+		}
+		if len(names) > 0 {
+			fe.Err = fmt.Errorf("%w; set %s", fe.Err, strings.Join(names, " or "))
+		}
+	}
 }
 
 // Redact is [Redact] with the attributes named by their keys in the
