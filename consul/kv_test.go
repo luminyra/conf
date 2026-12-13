@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -127,5 +128,64 @@ func TestKVRefusesRedirect(t *testing.T) {
 	_, err := conf.Load[settings](KV(KVConfig{Addr: src.URL, Key: "orders", Token: "secret"}, json.Unmarshal))
 	if err == nil || !strings.Contains(err.Error(), "302") {
 		t.Fatal(err)
+	}
+}
+
+func TestKVConfigTags(t *testing.T) {
+	type bootstrap struct {
+		Consul KVConfig `json:"consul" env:"CONSUL"`
+	}
+	env := map[string]string{
+		"APP_CONSUL_ADDR": "https://consul:8501", "APP_CONSUL_KEY": "orders/config.json",
+		"APP_CONSUL_TOKEN": "private-token", "APP_CONSUL_OPTIONAL": "true",
+	}
+	got, err := conf.Load[bootstrap](conf.Lookup("APP", func(k string) (string, bool) { v, ok := env[k]; return v, ok }))
+	want := KVConfig{Addr: "https://consul:8501", Key: "orders/config.json", Token: "private-token", Timeout: 5 * time.Second, Optional: true}
+	if err != nil || got.Consul != want {
+		t.Fatalf("Load = %+v, %v", got, err)
+	}
+	var names []string
+	for f := range conf.Fields[bootstrap]() {
+		names = append(names, f.Env)
+		if f.Secret != (f.Env == "CONSUL_TOKEN") {
+			t.Errorf("%s: secret = %v", f.Env, f.Secret)
+		}
+	}
+	if want := "CONSUL_ADDR CONSUL_KEY CONSUL_TOKEN CONSUL_TIMEOUT CONSUL_OPTIONAL"; strings.Join(names, " ") != want {
+		t.Fatalf("variables = %v", names)
+	}
+	if v := conf.Redact(got).String(); strings.Contains(v, "private-token") {
+		t.Fatalf("token logged: %s", v)
+	}
+}
+
+func TestKVConfigValidate(t *testing.T) {
+	if err := (KVConfig{Key: "k"}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	type bootstrap struct {
+		Consul KVConfig `json:"consul"`
+	}
+	_, err := conf.Program{Name: "app", Keys: "json", Output: io.Discard}.Load[bootstrap](nil)
+	var got []string
+	for _, e := range err.(interface{ Unwrap() []error }).Unwrap() {
+		got = append(got, e.Error())
+	}
+	if want := []string{"conf: consul.key (required): missing value"}; !slices.Equal(got, want) {
+		t.Fatalf("errors = %q", got)
+	}
+	for _, cfg := range []KVConfig{{Key: "k", Addr: "ftp://host"}, {Key: "k", Addr: "http://u:p@host"}, {Key: "k", Timeout: -time.Second}} {
+		err := cfg.Validate()
+		fe, ok := errors.AsType[fieldError](err)
+		if !ok || (fe.field == "timeout") != (cfg.Timeout < 0) || strings.Contains(fmt.Sprint(err), "u:p") {
+			t.Errorf("%+v: %v", cfg, err)
+		}
+		if _, err := conf.Load[settings](KV(cfg, json.Unmarshal)); err == nil {
+			t.Errorf("%+v: KV accepted it", cfg)
+		}
+	}
+	err = (KVConfig{Key: "k", Addr: "://", Timeout: -1}).Validate()
+	if got := err.Error(); got != "addr: invalid agent address\ntimeout: must not be negative" || !errors.Is(err, errInvalidAddr) {
+		t.Fatalf("Validate = %q", got)
 	}
 }
