@@ -1,10 +1,12 @@
 package consul
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -62,7 +64,9 @@ func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f
 
 type badReader struct{}
 
-func (badReader) Read([]byte) (int, error) { return 0, errors.New("secret") }
+var errReset = errors.New("connection reset")
+
+func (badReader) Read([]byte) (int, error) { return 0, errReset }
 
 func TestKVOptionsAndFailures(t *testing.T) {
 	for _, cfg := range []KVConfig{{}, {Key: "orders", Addr: "://bad"}, {Key: "orders", Addr: "http://user:secret@host"}} {
@@ -76,7 +80,27 @@ func TestKVOptionsAndFailures(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(badReader{})}, nil
 	})}
-	if _, err := conf.Load[settings](KV(KVConfig{Key: "orders", Client: client}, json.Unmarshal)); err == nil || strings.Contains(err.Error(), "secret") {
+	if _, err := conf.Load[settings](KV(KVConfig{Key: "orders", Client: client}, json.Unmarshal)); !errors.Is(err, errReset) {
+		t.Fatal(err)
+	}
+}
+
+func TestKVWrapsCause(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"workers":"many"}`)
+	}))
+	defer s.Close()
+	_, err := conf.Load[settings](KV(KVConfig{Addr: s.URL, Key: "orders", Token: "private-token"}, json.Unmarshal))
+	fe, ok := errors.AsType[*conf.FieldError](err)
+	if _, isType := errors.AsType[*json.UnmarshalTypeError](err); !ok || fe.Source != "consul" || !isType ||
+		!strings.Contains(err.Error(), `key "orders": could not decode value: json: cannot unmarshal`) || strings.Contains(err.Error(), "private-token") {
+		t.Fatal(err)
+	}
+
+	// A refused connection is a *net.OpError, not just "request failed".
+	s.Close()
+	_, err = conf.Load[settings](KV(KVConfig{Addr: s.URL, Key: "orders", Token: "private-token"}, json.Unmarshal))
+	if _, ok := errors.AsType[*net.OpError](err); !ok || strings.Contains(err.Error(), "private-token") {
 		t.Fatal(err)
 	}
 }
@@ -89,7 +113,7 @@ func TestKVTimeout(t *testing.T) {
 			return nil, r.Context().Err()
 		})}
 		_, err := conf.Load[settings](KV(KVConfig{Key: "orders", Client: client}, json.Unmarshal))
-		if err == nil || time.Since(start) != 5*time.Second {
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 5*time.Second {
 			t.Fatalf("read took %s: %v", time.Since(start), err)
 		}
 	})

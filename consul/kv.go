@@ -30,11 +30,22 @@ type KVConfig struct {
 	Client *http.Client
 }
 
-// KV returns a source that decodes the raw value of one Consul key during conf.Load.
+// KV returns a source that decodes the raw value of one Consul key during
+// conf.Load, or [conf.Program.Load] when it is one of the program's Sources.
+// Its errors are [*conf.FieldError] values with the source "consul" that wrap
+// the cause, such as the decoder's error or [context.DeadlineExceeded]. Like
+// [conf.File], a decode error carries what the decoder reports, which for
+// some decoders quotes part of the document.
 func KV(cfg KVConfig, decode func(data []byte, v any) error) conf.Source {
 	return func(v any) error {
 		fail := func(reason string) error {
 			return &conf.FieldError{Source: "consul", Err: fmt.Errorf("key %q: %s", cfg.Key, reason)}
+		}
+		// wrap keeps the cause, so that errors.Is can tell a timeout from a
+		// refused connection. Neither the request nor its errors carry the
+		// token, which travels in a header.
+		wrap := func(reason string, err error) error {
+			return &conf.FieldError{Source: "consul", Err: fmt.Errorf("key %q: %s: %w", cfg.Key, reason, err)}
 		}
 		if cfg.Key == "" || decode == nil {
 			return fail("a key and decoder are required")
@@ -49,7 +60,7 @@ func KV(cfg KVConfig, decode func(data []byte, v any) error) conf.Source {
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base.String(), nil)
 		if err != nil {
-			return fail("invalid request")
+			return wrap("invalid request", err)
 		}
 		if cfg.Token != "" {
 			req.Header.Set("X-Consul-Token", cfg.Token)
@@ -59,7 +70,7 @@ func KV(cfg KVConfig, decode func(data []byte, v any) error) conf.Source {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		resp, err := client.Do(req)
 		if err != nil {
-			return fail("agent request failed")
+			return wrap("agent request failed", err)
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode == http.StatusNotFound && cfg.Optional {
@@ -70,10 +81,10 @@ func KV(cfg KVConfig, decode func(data []byte, v any) error) conf.Source {
 		}
 		data, err := io.ReadAll(resp.Body)
 		if err != nil {
-			return fail("could not read response")
+			return wrap("could not read response", err)
 		}
 		if err := decode(data, v); err != nil {
-			return fail("could not decode value")
+			return wrap("could not decode value", err)
 		}
 		return nil
 	}

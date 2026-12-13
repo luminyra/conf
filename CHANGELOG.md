@@ -16,6 +16,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `FieldError.Key` holds the field's key in the configuration file when `Program` knows it, and the message names the field by it.
 - `Program.Sources` adds sources, such as `consul.KV`, after the defaults and before the file, so a remote document combines with `-config`, the environment, the flags and `-h`. `-h` does not run them.
 - `Program` names the environment variable and the flag that would set a missing required field, such as `missing value; set APP_DATABASE_URL or -database-url`.
+- `consul.KV` errors wrap their cause, such as the decoder's error, a `*net.OpError` or `context.DeadlineExceeded`, instead of replacing it with a fixed reason. Like `File`, a decode error shows what the decoder reports.
 
 ### Changed
 
