@@ -59,6 +59,69 @@ func TestProgramLayers(t *testing.T) {
 	}
 }
 
+func TestProgramSources(t *testing.T) {
+	path := writeConfig(t, `{"timeout": 7000000000}`)
+	var calls int
+	remote := func(cfg any) error {
+		calls++
+		c := cfg.(*programConfig)
+		if c.Addr != ":8080" {
+			t.Errorf("source ran before the defaults: %+v", c)
+		}
+		c.Addr, c.Timeout, c.Password, c.Pool.Size = ":7000", time.Second, "remote", 1
+		return nil
+	}
+	p := Program{
+		Name: "app", Decode: json.Unmarshal, Env: true, Output: io.Discard,
+		Lookup:  mapLookup(map[string]string{"APP_POOL_SIZE": "8"}),
+		Sources: []Source{remote},
+	}
+	cfg, err := p.Load[programConfig]([]string{"-config", path, "-addr", ":9100"})
+	if err != nil || calls != 1 {
+		t.Fatalf("Load = %+v, %v, calls %d", cfg, err, calls)
+	}
+	// The file, the environment and the flags override the source.
+	if cfg.Password != "remote" || cfg.Timeout != 7*time.Second || cfg.Pool.Size != 8 || cfg.Addr != ":9100" {
+		t.Fatalf("cfg = %+v", cfg)
+	}
+
+	// The help does not run the sources.
+	if _, err := p.Load[programConfig]([]string{"-h"}); !errors.Is(err, flag.ErrHelp) || calls != 1 {
+		t.Fatalf("help: %v, calls %d", err, calls)
+	}
+	p.Decode = nil
+	if _, err := p.Load[programConfig]([]string{"-help"}); !errors.Is(err, flag.ErrHelp) || calls != 1 {
+		t.Fatalf("help without a file: %v, calls %d", err, calls)
+	}
+
+	// A failing source is reported with the other problems, by key.
+	p = Program{Name: "app", Keys: "json", Output: io.Discard, Sources: []Source{
+		func(any) error { return &FieldError{Source: "remote", Err: errors.New("unreachable")} },
+	}}
+	_, err = p.Load[programConfig]([]string{"-addr"})
+	fes := fieldErrors(t, err)
+	if len(fes) != 3 || fes[0].Source != "remote" {
+		t.Fatalf("errors = %v", err)
+	}
+}
+
+func TestProgramConfigFlagClash(t *testing.T) {
+	type clash struct {
+		Config string `flag:"config"`
+	}
+	p := Program{Name: "app", Decode: json.Unmarshal, Output: io.Discard}
+	_, err := p.Load[clash](nil)
+	fes := fieldErrors(t, err)
+	if len(fes) != 1 || fes[0].Path != "Config" || !strings.Contains(fes[0].Error(), "flag already defined") {
+		t.Fatalf("errors = %v", err)
+	}
+	// Without a file, -config is the field's own.
+	p.Decode = nil
+	if cfg, err := p.Load[clash]([]string{"-config", "x"}); err != nil || cfg.Config != "x" {
+		t.Fatalf("cfg = %+v, %v", cfg, err)
+	}
+}
+
 func TestProgramWithoutFile(t *testing.T) {
 	p := Program{Name: "app", Env: true, Lookup: mapLookup(map[string]string{"APP_PASSWORD": "pw", "APP_CONFIG": "/nonexistent"}), Output: io.Discard}
 	cfg, err := p.Load[programConfig](nil)
@@ -193,7 +256,7 @@ func TestConfigArg(t *testing.T) {
 		{[]string{"-config"}, "", false},
 		{nil, "", false},
 	} {
-		if got, ok := configArg(typ, tc.args); got != tc.want || ok != tc.ok {
+		if got, ok, _ := scanArgs(typ, tc.args, true); got != tc.want || ok != tc.ok {
 			t.Errorf("%v: got %q, %v", tc.args, got, ok)
 		}
 	}

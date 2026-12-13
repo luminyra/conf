@@ -2,6 +2,7 @@ package conf
 
 import (
 	"cmp"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -21,11 +22,13 @@ import (
 // [Program.Load] reads, in order of increasing precedence:
 //
 //  1. the default tags;
-//  2. the file that -config names, decoded with Decode; without -config,
+//  2. Sources, in order, such as a remote document from the consul
+//     submodule;
+//  3. the file that -config names, decoded with Decode; without -config,
 //     no file is read;
-//  3. with Env set, the environment variables NAME_..., as [Env] reads
+//  4. with Env set, the environment variables NAME_..., as [Env] reads
 //     them;
-//  4. the flags tagged in the configuration, as [Flags] defines them.
+//  5. the flags tagged in the configuration, as [Flags] defines them.
 //
 // NAME is Name in upper case, with dashes turned into underscores. -h
 // prints the flags and every setting, with its usage, default and whether
@@ -54,6 +57,17 @@ type Program struct {
 	Lookup func(key string) (string, bool)
 	// Output receives the help. Nil means standard error.
 	Output io.Writer
+	// Sources are applied after the default tags and before the file, so
+	// the file, the environment and the flags override them. Put a remote
+	// document here, such as consul.KV from github.com/luminyra/conf/consul:
+	//
+	//	program := conf.Program{
+	//		Name: "orders", Decode: yaml.Unmarshal, Keys: "yaml", Env: true,
+	//		Sources: []conf.Source{consul.KV(consul.KVConfig{Key: "orders/config.yaml"}, yaml.Unmarshal)},
+	//	}
+	//
+	// Load does not run them when the command line asks for -h.
+	Sources []Source
 }
 
 // Load returns the configuration T of the command run with args, the
@@ -76,17 +90,20 @@ func (p Program) Load[T any](args []string) (T, error) {
 	fs.SetOutput(cmp.Or[io.Writer](p.Output, os.Stderr))
 	fs.Usage = func() { p.usage(fs, Fields[T](), keys) }
 
+	path, given, help := scanArgs(reflect.TypeFor[T](), args, p.Decode != nil)
 	var sources []Source
+	if !help {
+		sources = slices.Clip(p.Sources)
+	}
 	if p.Decode != nil {
 		usage := "configuration `file`"
 		if p.Env {
 			usage += "; " + prefix + "_CONFIG names one too, and environment variables override it"
 		}
 		fs.String("config", "", usage)
-		path, ok := configArg(reflect.TypeFor[T](), args)
 		decode := p.Decode
 		if p.Env {
-			if !ok {
+			if !given {
 				path, _ = lookup(prefix + "_CONFIG")
 			}
 			decode = Expand(decode, lookup)
@@ -143,29 +160,37 @@ func (p Program) envPrefix() string {
 	return strings.ToUpper(strings.ReplaceAll(p.Name, "-", "_"))
 }
 
-// configArg returns the value of -config in args, if args gives one. The
-// file must be read before the environment, and so before [Flags] parses
-// args; configArg parses them first, silently, with the flags of t, so that
-// it knows which flags take a value.
-func configArg(t reflect.Type, args []string) (string, bool) {
+// scanArgs parses args first, silently, with the flags of t and, when config
+// is set, -config, so that it knows which flags take a value. The file must
+// be read before the environment, and so before [Flags] parses args. It
+// returns the value of -config, whether args gives one, and whether args
+// asks for the help, so that Load does not query remote sources for -h.
+func scanArgs(t reflect.Type, args []string, config bool) (path string, given, help bool) {
 	fs := flag.NewFlagSet("", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
 	ignore := func(string) error { return nil }
 	for _, f := range fieldsOf(t) {
 		switch {
-		case f.flag == "" || fs.Lookup(f.flag) != nil:
+		// A field's -config clashes with the file's; Flags reports it.
+		case f.flag == "" || fs.Lookup(f.flag) != nil || (config && f.flag == "config"):
 		case isBool(f.typ):
 			fs.BoolFunc(f.flag, "", ignore)
 		default:
 			fs.Func(f.flag, "", ignore)
 		}
 	}
-	path := fs.String("config", "", "")
-	_ = fs.Parse(args) // Flags reports bad arguments; -config may come before them
-	given := false
+	var p *string
+	if config {
+		p = fs.String("config", "", "")
+	}
+	// Flags reports bad arguments; -config may come before them.
+	help = errors.Is(fs.Parse(args), flag.ErrHelp)
+	if p == nil {
+		return "", false, help
+	}
 	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "config" })
-	return *path, given
+	return *p, given, help
 }
 
 // usage prints the flags, then the settings: the environment variables

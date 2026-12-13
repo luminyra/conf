@@ -14,10 +14,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Program.Redact` logs a configuration like `Redact`, under the keys of the configuration file.
 - `Program.SecretNames[T]` returns the names of the secret fields as `Program.Redact` logs them, such as `signing_keys`, for a log handler that masks attributes by name.
 - `FieldError.Key` holds the field's key in the configuration file when `Program` knows it, and the message names the field by it.
+- `Program.Sources` adds sources, such as `consul.KV`, after the defaults and before the file, so a remote document combines with `-config`, the environment, the flags and `-h`. `-h` does not run them.
 
 ### Changed
 
 - An `env` tag on a nested struct prefixes the env tags of the fields inside it, so a library can ship a configuration section that a service embeds under its own name. Such a tag used to be reported as an unsupported type.
+
+### Fixed
+
+- `Program.Load` reports a configuration field tagged `flag:"config"` as "flag already defined", like other flag clashes, instead of panicking, when `Decode` is set.
 
 ## [0.1.1] - 2026-12-09
 

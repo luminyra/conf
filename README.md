@@ -41,7 +41,7 @@ How it compares to the libraries you may know:
 | [kelseyhightower/envconfig](https://github.com/kelseyhightower/envconfig) | you only need environment variables | adds files, flags, `_FILE` secrets and redacted logging |
 | [caarlos0/env](https://github.com/caarlos0/env) | you only need environment variables, with many options | adds files and flags, and uses generics for `Load[T]` |
 
-The optional `conf/consul` module reads a document at startup. Place its source before the local file so operators can override remote settings. If your program must change its configuration without restarting, it is not the right tool.
+The optional `conf/consul` module reads a document at startup. Place its source before the local file so operators can override remote settings; with `Program`, put it in `Program.Sources`. If your program must change its configuration without restarting, it is not the right tool.
 
 ## Install
 
@@ -139,6 +139,16 @@ if errors.Is(err, flag.ErrHelp) {
 `Program` wires the usual layers for a long-running service: the defaults, then the YAML file that `-config` names, then the flags tagged in `Config`. `orders -h` lists the flags and every setting of the file with its usage, default, and whether it is required or secret. With `Keys: "yaml"`, the help and the errors name settings by their keys, such as `database.url`, rather than their Go paths, and `program.Redact(cfg)` logs the configuration under those keys, with the secrets hidden. `program.SecretNames[Config]()` gives the names of the secret fields, such as `signing_keys`, so a log handler can mask them wherever else they appear.
 
 Set `Env: true` to read the environment as well: `ORDERS_CONFIG` then names the file when `-config` does not, `${NAME}` in the file is expanded from the environment, and the `ORDERS_` variables override the file. The help then lists the variables instead of the keys.
+
+To read a remote document as well, such as a Consul KV entry, add its source to `Sources`. Sources run after the defaults and before the file, so the file, the environment and the flags override them; `-h` does not run them:
+
+```go
+program := conf.Program{
+	Name: "orders", Decode: yaml.Unmarshal, Keys: "yaml", Env: true,
+	Sources: []conf.Source{consul.KV(consul.KVConfig{Key: "orders/config.yaml"}, yaml.Unmarshal)},
+}
+cfg, err := program.Load[Config](os.Args[1:])
+```
 
 ### Reuse a configuration section
 
@@ -293,7 +303,7 @@ conf runs once, at startup, so its cost is measured in microseconds and does not
 | Function | Purpose |
 | --- | --- |
 | `Load[T](sources...)` | fill a `T` from defaults and sources, validate it |
-| `Program{Name, Decode, Keys, Env}.Load[T](args)` | a service's file and flags, and with `Env` its environment, with `-config` and `-h` |
+| `Program{Name, Decode, Keys, Env, Sources}.Load[T](args)` | a service's file and flags, and with `Env` its environment, with `-config` and `-h`; `Sources` adds remote sources under them |
 | `File(path, decode)` | read a file with your decoder |
 | `OptionalFile(path, decode)` | like `File`, but a missing file is fine |
 | `Expand(decode, lookup)` | wrap a decoder to expand `${NAME}` first |

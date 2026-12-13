@@ -31,7 +31,8 @@
 // [Load] sets the default tags first and then applies each [Source] in
 // order, a later one overriding an earlier one. The usual order is
 // defaults, then a file, then the environment, then flags. An optional remote
-// source lives in the consul submodule and precedes the local file:
+// source lives in the consul submodule and precedes the local file; with
+// [Program], put it in Program.Sources:
 //
 //   - [File] and [OptionalFile] take a decoder from the caller. The json,
 //     toml and yaml packages in github.com/luminyra/codec each provide an
