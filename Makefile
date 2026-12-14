@@ -8,7 +8,7 @@ COUNT ?= 6
 COVER_MIN ?= 95
 
 .DEFAULT_GOAL := help
-.PHONY: help fmt fmt-check tidy vet fix test race cover bench examples check clean
+.PHONY: help fmt fmt-check tidy vet fix test race cover bench programs check clean
 
 help: ## List the available targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-z-]+:.*## / { printf "  %-10s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -25,8 +25,11 @@ tidy: ## Fail if go.mod or go.sum need tidying
 vet: ## Run go vet
 	$(GO) vet ./...
 
-fix: ## Show the modernizations go fix would apply
-	$(GO) fix -diff ./...
+fix: ## Fail if go fix would change a file in any module (the CI gate)
+	@status=0; for mod in $$(find . -name go.mod -not -path './.git/*' | sort); do \
+		dir=$$(dirname "$$mod"); out=$$(cd "$$dir" && $(GO) fix -diff ./...); \
+		if [ -n "$$out" ]; then printf '%s\n' "$$out"; status=1; fi; \
+	done; exit $$status
 
 test: ## Run the tests
 	$(GO) test -count=1 ./...
@@ -43,8 +46,7 @@ cover: ## Run shuffled race tests and check library coverage against COVER_MIN p
 bench: ## Run benchmarks (BENCH=regexp, COUNT=runs) and save them to bench.txt
 	$(GO) test -run='^$$' -bench='$(BENCH)' -benchmem -count=$(COUNT) . | tee bench.txt
 
-examples: ## Check package examples and run the standalone commands
-	$(GO) test -count=1 -run='^Example' ./...
+programs: ## Run the standalone example programs
 	@for dir in examples/*/; do echo "== $$dir"; $(GO) run "./$$dir" || exit 1; done
 
 .PHONY: sources integration
@@ -54,7 +56,7 @@ sources: ## Check the remote source module
 integration: ## Test the Consul source against a Docker agent
 	./scripts/integration.sh
 
-check: fmt-check tidy vet cover examples sources ## Run the same checks as CI
+check: fmt-check tidy vet fix cover programs sources ## Run the same checks as CI
 
 clean: ## Remove files created by cover and bench
 	rm -f coverage.out bench.txt
