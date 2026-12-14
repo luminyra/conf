@@ -1,4 +1,6 @@
-// Package consul loads configuration from a Consul KV entry at startup.
+// Package consul loads configuration from a Consul KV entry, at startup with
+// [KV], and again whenever the entry changes with [Changes] and a
+// conf.Live configuration.
 package consul
 
 import (
