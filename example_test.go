@@ -1,6 +1,7 @@
 package conf_test
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"flag"
@@ -201,4 +202,65 @@ func ExampleLoad_orderService() {
 	}
 	fmt.Println(cfg.Addr, cfg.Workers, cfg.DatabaseURL != "")
 	// Output: 127.0.0.1:8443 8 true
+}
+
+// Watch reloads the configuration while the program runs. A reload that
+// fails keeps the last good configuration, and Run applies the next good
+// one. The trigger here waits for a signal from the example, as conf.Poll
+// would wait for a change to the file.
+func ExampleWatch() {
+	type settings struct {
+		Workers int `json:"workers"`
+	}
+	dir, _ := os.MkdirTemp("", "conf")
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "app.json")
+	os.WriteFile(path, []byte(`{"workers": 8}`), 0o600)
+
+	edited := make(chan struct{})
+	trigger := func(ctx context.Context, notify func()) error {
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-edited:
+				notify()
+			}
+		}
+	}
+	live, err := conf.Watch[settings](conf.Reload{
+		Sources:  []conf.Source{conf.File(path, decodeJSON)},
+		Triggers: []conf.Trigger{trigger},
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	failed := make(chan error, 1)
+	changed := make(chan struct{}, 1)
+	live.OnError(func(err error) { failed <- err })
+	live.OnChange(func(_, _ *settings) { changed <- struct{}{} })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- live.Run(ctx) }()
+	fmt.Println("workers:", live.Get().Workers)
+
+	// A broken edit fails to load, and the program keeps the old settings.
+	os.WriteFile(path, []byte(`{"workers": `), 0o600)
+	edited <- struct{}{}
+	<-failed
+	fmt.Println("reload failed, workers:", live.Get().Workers)
+
+	os.WriteFile(path, []byte(`{"workers": 16}`), 0o600)
+	edited <- struct{}{}
+	<-changed
+	fmt.Println("workers:", live.Get().Workers)
+
+	cancel()
+	fmt.Println(<-done)
+	// Output:
+	// workers: 8
+	// reload failed, workers: 8
+	// workers: 16
+	// <nil>
 }
