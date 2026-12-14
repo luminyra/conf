@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+Released as `v0.3.0` and `consul/v0.3.0`.
+
 ### Added
 
 - `Watch[T](Reload{Sources, Triggers, Debounce})` and `Program.Watch[T](args, triggers...)` return a `*Live[T]`: a configuration that reloads while the program runs. `Live.Get` returns the current struct with one atomic load and no allocation. A reload applies the defaults and every source again and validates the result like `Load`; the new struct replaces the current one only when it is valid and different, then the `Live.OnChange` functions run. A rejected reload keeps the last good configuration and goes to the `Live.OnError` functions, or to `slog.Default` without them. `Live.Run(ctx)` runs the triggers and fits `srv.Worker`; `Live.Reload()` reloads at once. `Program.Watch` watches the file that `-config` or `NAME_CONFIG` names.
