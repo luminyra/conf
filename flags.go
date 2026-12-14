@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"reflect"
 )
 
 // Flags returns a [Source] that defines a flag on fs for every field tagged
@@ -20,16 +21,45 @@ import (
 // defines is an error. -h and -help make [Load] stop
 // and return an error that wraps [flag.ErrHelp], after fs printed the help.
 // Arguments after the flags stay in fs.Args.
+//
+// The source parses args once. When it runs again, as it does each time a
+// [Live] configuration reloads, it sets the same flags to the same values
+// without touching fs.
 func Flags(fs *flag.FlagSet, args []string) Source {
 	if fs == nil {
 		panic("conf: Flags with nil FlagSet")
 	}
+	// given records the flags of a successful parse, in order, for later runs.
+	type flagValue struct {
+		field field
+		value string
+	}
+	var (
+		parsed bool
+		typ    reflect.Type // the struct type of the parse
+		given  []flagValue
+	)
 	return func(cfg any) error {
 		rv, err := target(cfg, "flag")
 		if err != nil {
 			return err
 		}
-		var errs []error
+		if parsed {
+			if rv.Type() != typ {
+				return &FieldError{Source: "flag", Err: fmt.Errorf("parsed for %s, run again for %s", typ, rv.Type())}
+			}
+			var errs []error
+			for _, g := range given {
+				if err := g.field.parse(rv, g.value, "flag", "-"+g.field.flag); err != nil {
+					errs = append(errs, err)
+				}
+			}
+			return errors.Join(errs...)
+		}
+		var (
+			errs   []error
+			record []flagValue
+		)
 		for _, f := range fieldsOf(rv.Type()) {
 			if f.flag == "" {
 				continue
@@ -57,6 +87,7 @@ func Flags(fs *flag.FlagSet, args []string) Source {
 				if err := f.parse(rv, s, "flag", "-"+f.flag); err != nil {
 					errs = append(errs, err)
 				}
+				record = append(record, flagValue{f, s})
 				return nil
 			}
 			if isBool(f.typ) {
@@ -70,6 +101,9 @@ func Flags(fs *flag.FlagSet, args []string) Source {
 		}
 		if err := fs.Parse(args); err != nil {
 			errs = append(errs, &FieldError{Source: "flag", Err: err})
+		}
+		if len(errs) == 0 {
+			parsed, typ, given = true, rv.Type(), record
 		}
 		return errors.Join(errs...)
 	}

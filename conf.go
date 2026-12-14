@@ -36,6 +36,13 @@ type Source func(cfg any) error
 // On error, Load still returns the partly filled T, so the caller can print
 // diagnostics.
 func Load[T any](sources ...Source) (T, error) {
+	return load[T](sources, nil)
+}
+
+// load implements [Load]. fix, when not nil, runs after the sources and
+// before the required check and validation, and returns problems to report;
+// [Live] uses it to keep the fields tagged reload:"restart".
+func load[T any](sources []Source, fix func(rv reflect.Value) []error) (T, error) {
 	var cfg T
 	rv := reflect.ValueOf(&cfg).Elem()
 	if rv.Kind() != reflect.Struct {
@@ -55,6 +62,9 @@ func Load[T any](sources ...Source) (T, error) {
 			return cfg, err
 		}
 		errs = appendFlat(errs, err)
+	}
+	if fix != nil {
+		errs = append(errs, fix(rv)...)
 	}
 	missing := coll.From(fields).Filter(func(f field) bool {
 		return f.required && isZero(rv.FieldByIndex(f.index))
@@ -89,7 +99,7 @@ type FieldError struct {
 	Path   string // Go field path, such as "Server.Timeout"; empty for a file or the top-level Validate
 	Key    string // the field's key in the configuration file, such as "server.timeout", when [Program] knows it
 	Field  string // the field inside Path that a Validate method named with veto, such as "addr"
-	Source string // "default", "env", "flag", "file", "required", "validate", or "tag" for a misplaced tag
+	Source string // "default", "env", "flag", "file", "required", "validate", "tag" for a misplaced tag, or "reload" and "trigger" for a [Live] configuration
 	Err    error
 
 	key string // the environment variable or flag name, for the message
@@ -138,6 +148,7 @@ type field struct {
 	usage    string
 	required bool
 	secret   bool
+	restart  bool // tagged reload:"restart", or inside a struct that is
 }
 
 // parse parses s into the field of v and returns an error for source. The
@@ -167,7 +178,7 @@ func fieldsAndTagErrors(t reflect.Type) ([]field, []error) {
 		fields []field
 		errs   []error
 	)
-	collect(t, "", "", nil, false, &fields, &errs)
+	collect(t, "", "", nil, false, false, &fields, &errs)
 	return fields, errs
 }
 
@@ -183,9 +194,10 @@ func walked(sf reflect.StructField) bool {
 
 // collect appends the configuration fields of t, and to errs the misplaced
 // tags. prefix is the Go path of t, envPrefix the env tags of the structs
-// that hold it, joined with underscores, and secret whether one of them is
-// tagged secret, which makes every field inside secret.
-func collect(t reflect.Type, prefix, envPrefix string, index []int, secret bool, fields *[]field, errs *[]error) {
+// that hold it, joined with underscores, secret whether one of them is
+// tagged secret, which makes every field inside secret, and restart whether
+// one of them is tagged reload:"restart", which does the same for restart.
+func collect(t reflect.Type, prefix, envPrefix string, index []int, secret, restart bool, fields *[]field, errs *[]error) {
 	for sf := range t.Fields() {
 		if !sf.IsExported() && !sf.Anonymous {
 			continue
@@ -200,12 +212,13 @@ func collect(t reflect.Type, prefix, envPrefix string, index []int, secret bool,
 			usage:    sf.Tag.Get("usage"),
 			required: sf.Tag.Get("required") == "true",
 			secret:   sf.Tag.Get("secret") == "true",
+			restart:  sf.Tag.Get("reload") == "restart",
 		}
 		f.def = fp.OptionOf(sf.Tag.Lookup("default"))
 
 		// A struct with fields of its own is walked. Its env tag, if any,
-		// prefixes the env tags of the fields inside, and its secret tag
-		// makes them secret.
+		// prefixes the env tags of the fields inside, and its secret and
+		// reload tags apply to them.
 		if walked(sf) {
 			path := f.path
 			if sf.Anonymous {
@@ -214,7 +227,7 @@ func collect(t reflect.Type, prefix, envPrefix string, index []int, secret bool,
 			if f.required || f.usage != "" {
 				*errs = append(*errs, &FieldError{Path: f.path, Source: "tag", Err: errLeafTag})
 			}
-			collect(sf.Type, path, joinEnv(envPrefix, f.env), idx, secret || f.secret, fields, errs)
+			collect(sf.Type, path, joinEnv(envPrefix, f.env), idx, secret || f.secret, restart || f.restart, fields, errs)
 			continue
 		}
 		if f.env != "" {
@@ -224,8 +237,9 @@ func collect(t reflect.Type, prefix, envPrefix string, index []int, secret bool,
 		if !sf.IsExported() {
 			continue
 		}
-		if valueTagged || f.usage != "" || f.required || f.secret {
+		if valueTagged || f.usage != "" || f.required || f.secret || f.restart || restart {
 			f.secret = f.secret || secret
+			f.restart = f.restart || restart
 			*fields = append(*fields, f)
 		}
 	}

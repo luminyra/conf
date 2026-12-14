@@ -22,9 +22,9 @@
 //
 //	cfg, err := conf.Program{Name: "app", Decode: yaml.Unmarshal, Keys: "yaml"}.Load[Config](os.Args[1:])
 //
-// There is no global state, no hot reload and no Get("key"): the program
-// reads its configuration as ordinary struct fields, and restarts to change
-// it. conf depends only on the standard library and Luminyra foundation libraries.
+// There is no global state and no Get("key"): the program reads its
+// configuration as ordinary struct fields. conf depends only on the standard
+// library and Luminyra foundation libraries.
 //
 // # Sources and precedence
 //
@@ -60,6 +60,7 @@
 //	required:"true"  the field must not be zero after the sources
 //	secret:"true"    hidden by Redact and in the flag help
 //	usage:"text"     description for the flag help and Fields
+//	reload:"restart" kept by a Live configuration until the program restarts
 //
 // env:"-" and flag:"-" say explicitly that a field is not read. Fields of
 // nested and embedded structs are walked. An env tag on such a struct
@@ -95,6 +96,30 @@
 //
 // Load reports every problem at once, as an [errors.Join] of [*FieldError]
 // values; read one with errors.AsType[*conf.FieldError].
+//
+// # Reloading
+//
+// A long-running program that must change its configuration without
+// restarting uses [Watch] or [Program.Watch] instead of Load. They return a
+// [Live] configuration, whose [Live.Get] returns the current struct with one
+// atomic load:
+//
+//	live, err := conf.Watch[Config](conf.Reload{
+//		Sources:  []conf.Source{conf.File("app.yaml", yaml.Unmarshal), conf.Env("APP")},
+//		Triggers: []conf.Trigger{conf.Poll("app.yaml", time.Second), conf.Signal(syscall.SIGHUP)},
+//	})
+//	go live.Run(ctx) // or srv.Worker("conf", live.Run)
+//	cfg := live.Get()
+//
+// [Live.Run] runs the triggers, [Poll], [Signal], [Every] or one of the
+// consul submodule, and reloads when one fires. A reload applies the
+// defaults and every source again and validates the result like Load; the
+// new struct replaces the current one only when it is valid and different,
+// and [Live.OnChange] functions then run. Otherwise the program keeps the
+// last good configuration and [Live.OnError] functions receive the
+// problems. A field tagged reload:"restart", such as a listen address,
+// keeps its value until the program restarts, and its change is reported
+// as an error wrapping [ErrRestart].
 //
 // # Introspection and redaction
 //

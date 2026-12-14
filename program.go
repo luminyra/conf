@@ -74,6 +74,35 @@ type Program struct {
 // command-line arguments without the program name. Like [Load], it reports
 // every problem at once.
 func (p Program) Load[T any](args []string) (T, error) {
+	sources, _, finish := p.plan[T](args)
+	cfg, err := Load[T](sources...)
+	return cfg, finish(err)
+}
+
+// Watch is like [Program.Load], but returns a [Live] configuration that
+// reloads while [Live.Run] runs. It reloads when the file that -config or
+// NAME_CONFIG names changes, as [Poll] sees it, and when one of triggers
+// fires, such as consul.Changes for a document in Sources:
+//
+//	live, err := program.Watch[Config](os.Args[1:], consul.Changes(kv))
+//
+// A reload reads every layer again, in the same order. The environment and
+// the command line do not change while the program runs, so they keep
+// overriding the file and Sources. Errors are reported like those of Load,
+// named by their keys when Keys is set.
+func (p Program) Watch[T any](args []string, triggers ...Trigger) (*Live[T], error) {
+	sources, path, finish := p.plan[T](args)
+	if path != "" {
+		triggers = append([]Trigger{Poll(path, 0)}, triggers...)
+	}
+	return watch[T](sources, triggers, 0, finish)
+}
+
+// plan returns the sources that [Program.Load] applies for args, the path
+// of the configuration file, if any, and finish, which names the fields of
+// an error from those sources by their keys and adds hints to the missing
+// ones.
+func (p Program) plan[T any](args []string) (sources []Source, path string, finish func(error) error) {
 	if p.Name == "" {
 		panic("conf: Program without a Name")
 	}
@@ -91,7 +120,6 @@ func (p Program) Load[T any](args []string) (T, error) {
 	fs.Usage = func() { p.usage(fs, Fields[T](), keys) }
 
 	path, given, help := scanArgs(reflect.TypeFor[T](), args, p.Decode != nil)
-	var sources []Source
 	if !help {
 		sources = slices.Clip(p.Sources)
 	}
@@ -116,14 +144,16 @@ func (p Program) Load[T any](args []string) (T, error) {
 		sources = append(sources, Lookup(prefix, lookup))
 	}
 	sources = append(sources, Flags(fs, args))
-	cfg, err := Load[T](sources...)
-	if err != nil {
-		if keys != nil {
-			setKeys(err, keys)
+	finish = func(err error) error {
+		if err != nil {
+			if keys != nil {
+				setKeys(err, keys)
+			}
+			p.hintMissing(err, reflect.TypeFor[T](), prefix)
 		}
-		p.hintMissing(err, reflect.TypeFor[T](), prefix)
+		return err
 	}
-	return cfg, err
+	return sources, path, finish
 }
 
 // hintMissing adds to each missing required field in err the environment

@@ -20,6 +20,7 @@ type Field struct {
 	Usage    string // value of the usage tag
 	Required bool   // tagged required:"true"
 	Secret   bool   // tagged secret:"true"
+	Restart  bool   // tagged reload:"restart": a [Live] configuration keeps its value until the program restarts
 }
 
 // Fields returns the configuration fields of T, the fields that carry a conf
@@ -42,6 +43,7 @@ func Fields[T any]() iter.Seq[Field] {
 				Usage:    f.usage,
 				Required: f.required,
 				Secret:   f.secret,
+				Restart:  f.restart,
 			})
 			if !ok {
 				return

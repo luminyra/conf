@@ -89,3 +89,29 @@ func BenchmarkRedact(b *testing.B) {
 		}
 	})
 }
+
+func BenchmarkLive(b *testing.B) {
+	path := writeFile(b, "bench.json", `{"name": "bench", "workers": 16, "db": {"min_conns": 4}}`)
+	live, err := Watch[benchConfig](Reload{Sources: []Source{File(path, decodeJSON), Lookup("APP", benchEnv)}})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("Get", func(b *testing.B) {
+		b.ReportAllocs()
+		b.RunParallel(func(pb *testing.PB) {
+			for pb.Next() {
+				if live.Get().Workers == 0 {
+					b.Fatal("no configuration")
+				}
+			}
+		})
+	})
+	b.Run("Reload/unchanged", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := live.Reload(); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}

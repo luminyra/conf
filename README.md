@@ -13,6 +13,7 @@ conf loads your program's configuration into a plain Go struct, from defaults, a
 - **Layers you choose.** `File`, `Env` and `Flags` are sources applied in the order you pass them, each overriding the last. A source is just a `func(cfg any) error`.
 - **Bring your own decoder.** Your application supplies the decoder. The Luminyra `codec` packages provide strict JSON, TOML and YAML decoding. The core uses the standard library and Luminyra foundation libraries.
 - **Secrets done right.** `NAME_FILE` reads a secret mounted as a file, `secret:"true"` hides a field in logs and in the flag help, and `${NAME}` references in files expand only when you ask with `Expand`.
+- **Reload without restarting.** `Watch` returns a `Live` configuration that reads every layer again when a file, a signal or a Consul key changes. `Get` returns the current struct without locking; a new one replaces it only when it loads and validates cleanly, and fields tagged `reload:"restart"` keep their value until the next start.
 - **Every problem in one run.** A typo in an environment variable, a missing required value and a failed `Validate` all come back together, each as a `*FieldError` that names the field and its source.
 - **Testable.** `Lookup` and `Expand` take a lookup function, so tests never touch the process environment.
 - **Introspection.** `Fields` lists the configuration, to generate a `.env.example`, help text or documentation from the code.
@@ -29,19 +30,19 @@ conf loads your program's configuration into a plain Go struct, from defaults, a
 
 ## When to use it
 
-conf is for services, command-line tools, batch jobs and tests that read their configuration once, at startup, and restart to change it: the twelve-factor and container way of running programs.
+conf is for services, command-line tools, batch jobs and tests. Most read their configuration once, at startup, and restart to change it: the twelve-factor and container way of running programs. Long-running services that must change routes, limits or feature switches without dropping connections, such as a gateway, watch it instead and reload while they run.
 
 How it compares to the libraries you may know:
 
 | Library | Choose it when | conf instead |
 | --- | --- | --- |
-| [viper](https://github.com/spf13/viper) | you need hot reload, remote stores (etcd, Consul) or key-based access | uses typed fields, local state and Luminyra foundation libraries |
+| [viper](https://github.com/spf13/viper) | you need key-based access or many remote stores (etcd, Firestore) | uses typed fields and swaps a whole validated struct on reload, instead of changing keys in place |
 | [koanf](https://github.com/knadh/koanf) | you need many providers and parsers in a modular tree of keys | fills your struct directly from tags, without a key tree |
 | [ardanlabs/conf](https://github.com/ardanlabs/conf) | you like one combined `conf` tag and its generated help | uses separate `env`, `flag` and `default` tags, reads files, and reports all errors at once |
 | [kelseyhightower/envconfig](https://github.com/kelseyhightower/envconfig) | you only need environment variables | adds files, flags, `_FILE` secrets and redacted logging |
 | [caarlos0/env](https://github.com/caarlos0/env) | you only need environment variables, with many options | adds files and flags, and uses generics for `Load[T]` |
 
-The optional `conf/consul` module reads a document at startup. Place its source before the local file so operators can override remote settings; with `Program`, put it in `Program.Sources`. If your program must change its configuration without restarting, it is not the right tool.
+The optional `conf/consul` module reads a document from Consul KV, and watches it for changes. Place its source before the local file so operators can override remote settings; with `Program`, put it in `Program.Sources`.
 
 ## Install
 
@@ -151,6 +152,63 @@ cfg, err := program.Load[Config](os.Args[1:])
 ```
 
 A missing required setting is reported with what would set it, such as `conf: database.url (required): missing value; set ORDERS_DATABASE_URL or -database-url`.
+
+### Reload the configuration while the program runs
+
+`Watch` loads the configuration like `Load` and returns a `*conf.Live[T]`. `Run` runs the triggers and reloads each time one fires, until its context ends; its signature fits `srv.Worker`:
+
+```go
+live, err := conf.Watch[Config](conf.Reload{
+	Sources: []conf.Source{
+		conf.File("app.yaml", yaml.Unmarshal),
+		conf.Env("APP"),
+	},
+	Triggers: []conf.Trigger{
+		conf.Poll("app.yaml", time.Second), // the file's contents changed
+		conf.Signal(syscall.SIGHUP),        // an operator asked for a reload
+	},
+})
+if err != nil {
+	return err // the first load failed: do not start
+}
+live.OnChange(func(old, new *Config) {
+	logger.Info("config reloaded", "config", conf.Redact(new))
+})
+live.OnError(func(err error) {
+	logger.Warn("config not reloaded", "error", err) // the previous configuration stays in place
+})
+app.Add(srv.Worker("conf", live.Run))
+
+// in a request handler: read the configuration once per request
+cfg := live.Get()
+```
+
+A reload applies the defaults and every source again, in the same order, then checks the `required` fields and the `Validate` methods, exactly as `Load` does. If anything fails, the program keeps the last good configuration and the `OnError` functions receive every problem at once. If the result equals the current configuration, nothing happens. Otherwise `Get` returns the new struct from then on, and the `OnChange` functions run with the old and the new one. The struct `Get` returns never changes, so a request that reads it once sees one consistent configuration from start to end.
+
+Some settings cannot change in a running process, such as a listen address. Tag them `reload:"restart"`, on a field or on a whole section:
+
+```go
+type Config struct {
+	Addr   string        `yaml:"addr" default:":8080" reload:"restart"`
+	TLS    TLSConfig     `yaml:"tls" reload:"restart"`
+	Routes []RouteConfig `yaml:"routes"`
+}
+```
+
+A reload that changes such a field keeps its old value, applies the rest, and reports a `*FieldError` that wraps `conf.ErrRestart`, so a route change is never held back by an address that also changed.
+
+With `Program`, `Watch` takes the command-line arguments and watches the file that `-config` names. Add a trigger for each source in `Sources`, such as `consul.Changes`, which holds a blocking query on the Consul key and fires as soon as it changes:
+
+```go
+kv := consul.KVConfig{Key: "orders/config.yaml"}
+program := conf.Program{
+	Name: "orders", Decode: yaml.Unmarshal, Keys: "yaml", Env: true,
+	Sources: []conf.Source{consul.KV(kv, yaml.Unmarshal)},
+}
+live, err := program.Watch[Config](os.Args[1:], consul.Changes(kv))
+```
+
+The environment and the command line do not change while the program runs, so they keep overriding the file and the remote document after every reload. `live.Reload()` reloads at once, for an admin endpoint or a test, and returns the error that rejected the new configuration.
 
 ### Reuse a configuration section
 
@@ -277,6 +335,7 @@ if fe, ok := errors.AsType[*conf.FieldError](err); ok {
 | `required:"true"` | must not be zero after the sources |
 | `secret:"true"` | hidden by `Redact` and in the flag help; on a nested struct, every field inside is secret |
 | `usage:"text"` | description for the flag help and `Fields` |
+| `reload:"restart"` | a `Live` configuration keeps the value until the program restarts; on a nested struct, every field inside |
 
 `env:"-"` and `flag:"-"` say explicitly that a field is not read. `required` and `usage` belong on fields with a value: on a nested struct whose fields are read, `Load` reports them as an error with `Source: "tag"`.
 
@@ -285,6 +344,8 @@ if fe, ok := errors.AsType[*conf.FieldError](err); ok {
 A struct behind a pointer (`TLS *TLSConfig`) is not walked: conf would have to allocate it, and `nil` could no longer mean "not configured". Use a nested struct with an `Enabled` field instead.
 
 **Flags** defines one flag per `flag` tag on the `FlagSet` you pass, with the field's current value in the help. After parsing, only the flags that appear on the command line are applied, so a flag you leave out never resets a value from the environment.
+
+**Live** holds the current configuration in an `atomic.Pointer`, so `Get` is one atomic load. A reload builds a new struct from scratch, off to the side, and swaps it in only when it is valid and different; the old one is left to the requests still reading it. Reloads run one at a time. Triggers only say when to reload: `Poll` compares the file's SHA-256 every interval, so it follows Kubernetes ConfigMap swaps and ignores a write that changes nothing; `Signal` waits for a signal; `Every` fires on a timer, for a source that cannot report changes; `consul.Changes` waits on Consul's modify index. Each trigger also fires once when it starts, so a change made between the first load and `Run` is not missed, and notifications within the debounce interval (100ms by default) cause one reload. `Flags` parses the command line once and sets the same values on every reload.
 
 **Redact** copies the struct and returns a `slog.Value` that builds the group only when a handler writes the record. A record that the level filters out costs no reflection.
 
@@ -299,6 +360,10 @@ conf runs once, at startup, so its cost is measured in microseconds and does not
 | `Load`, defaults, a JSON file and `Lookup` | 45 µs | 176 |
 | `Redact`, record written | 11 µs | 88 |
 | `Redact`, record filtered out by level | 0.3 µs | 3 |
+| `Live.Get` | < 1 ns | 0 |
+| `Live.Reload`, defaults, a JSON file and `Lookup`, unchanged | 44 µs | 179 |
+
+The `Live` rows were measured on darwin/arm64 with 10 CPUs. A reload costs about what a `Load` does, and runs only when a trigger fires.
 
 ## API at a glance
 
@@ -312,6 +377,13 @@ conf runs once, at startup, so its cost is measured in microseconds and does not
 | `Env(prefix)` | read environment variables |
 | `Lookup(prefix, lookup)` | like `Env`, from a function, for tests |
 | `Flags(fs, args)` | define and parse command-line flags |
+| `Watch[T](Reload{Sources, Triggers, Debounce})` | load a `*Live[T]` that reloads while `Run` runs |
+| `Program.Watch[T](args, triggers...)` | `Program.Load`, live; watches the `-config` file |
+| `Live.Get()` / `Live.Run(ctx)` / `Live.Reload()` | current configuration / reload on triggers / reload now |
+| `Live.OnChange(fn)` / `Live.OnError(fn)` | run after a change / receive rejected reloads and restart notices |
+| `Poll(path, interval)` / `Signal(sigs...)` / `Every(interval)` | triggers: file contents, signals, a timer |
+| `consul.Changes(cfg)` | trigger: a Consul KV entry changed |
+| `ErrRestart` | wrapped by the notice for a changed `reload:"restart"` field |
 | `Fields[T]()` | list the configuration fields and their tags |
 | `Redact(cfg)` | a `slog.Value` with the secrets hidden |
 | `Program.Redact(cfg)` | like `Redact`, keyed as in the configuration file |
@@ -325,7 +397,7 @@ conf imports no other Luminyra library; it works with them through standard inte
 - **[sl](https://github.com/luminyra/sl):** `conf.Redact(cfg)` is a `slog.Value`, so it goes through any handler `sl` builds. `sl.Redact(keys...)` can hide sensitive keys a second time, by name.
 - **[errs](https://github.com/luminyra/errs):** `Load` returns a standard error. Add context with `errs.Wrap(err, "load config")`, and read a field with `errors.AsType[*conf.FieldError]`.
 - **[coll](https://github.com/luminyra/coll):** `conf.Fields[T]()` is an `iter.Seq[conf.Field]`; filter or group it with `coll`, for example to list every required or secret field.
-- **[serve](https://github.com/luminyra/serve):** `serve.Config` carries conf tags. Load it with `conf.Load` and pass it to `serve.New`, which logs it with `conf.Redact`.
+- **[srv](https://github.com/luminyra/srv):** `Live.Run` has the signature of `srv.Worker`, so `app.Add(srv.Worker("conf", live.Run))` reloads for as long as the program runs and stops with it.
 
 ```go
 cfg, err := conf.Load[Config](conf.Env("APP"))

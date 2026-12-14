@@ -6,6 +6,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Watch[T](Reload{Sources, Triggers, Debounce})` and `Program.Watch[T](args, triggers...)` return a `*Live[T]`: a configuration that reloads while the program runs. `Live.Get` returns the current struct with one atomic load and no allocation. A reload applies the defaults and every source again and validates the result like `Load`; the new struct replaces the current one only when it is valid and different, then the `Live.OnChange` functions run. A rejected reload keeps the last good configuration and goes to the `Live.OnError` functions, or to `slog.Default` without them. `Live.Run(ctx)` runs the triggers and fits `srv.Worker`; `Live.Reload()` reloads at once. `Program.Watch` watches the file that `-config` or `NAME_CONFIG` names.
+- Triggers say when to reload: `Poll(path, interval)` compares a file's contents and follows symbolic links, such as Kubernetes ConfigMap volumes; `Signal(sigs...)` fires on signals such as SIGHUP; `Every(interval)` fires on a timer. Notifications within `Reload.Debounce` (100ms by default) cause one reload.
+- The `reload:"restart"` tag marks a field, or every field of a section, that a running program cannot change, such as a listen address. A reload keeps its old value, applies the rest, and reports a `*FieldError` with the source `"reload"` that wraps the new `ErrRestart`. `Field.Restart` reports the tag.
+- consul: `Changes(cfg)` returns a trigger that holds a blocking query on the KV entry and fires as soon as its modify index moves, including when it is created or deleted, and once when the agent fails, so that the `KV` source reports the failure. It retries with a backoff from one second to thirty.
+
+### Changed
+
+- **Behavior change:** a `Flags` source parses the command line once. When it runs again, as on every reload, it sets the same flags to the same values instead of reporting that each flag is already defined.
+- The README and the package documentation no longer say that conf has no hot reload.
+
 ## [0.2.0] - 2026-12-14
 
 Released as `v0.2.0` and `consul/v0.2.0`.
