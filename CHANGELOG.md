@@ -6,6 +6,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [consul 0.4.0] - 2026-12-15
+
+Released as `consul/v0.4.0`.
+
+- Reject HTTP timeouts too short for Consul blocking queries.
+
 ## [0.4.0] - 2026-12-15
 
 Released as `v0.4.0`.
