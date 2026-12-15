@@ -6,6 +6,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Guard the Unix signal test against SIGHUP during trigger registration.
+
+
 ## [0.3.0] - 2026-12-14
 
 Released as `v0.3.0` and `consul/v0.3.0`.

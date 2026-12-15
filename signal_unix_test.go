@@ -4,21 +4,30 @@ package conf
 
 import (
 	"context"
+	"os"
+	"os/signal"
 	"syscall"
 	"testing"
 	"time"
 )
 
 func TestSignal(t *testing.T) {
+	// Protect the process even if the first SIGHUP precedes the trigger.
+	guard := make(chan os.Signal, 1)
+	signal.Notify(guard, syscall.SIGHUP)
+	defer signal.Stop(guard)
 	ctx, cancel := context.WithCancel(t.Context())
 	notified := make(chan struct{}, 1)
 	done := make(chan error)
-	ready := make(chan struct{})
+	defer cancel()
 	go func() {
-		close(ready)
-		done <- Signal(syscall.SIGHUP)(ctx, func() { notified <- struct{}{} })
+		done <- Signal(syscall.SIGHUP)(ctx, func() {
+			select {
+			case notified <- struct{}{}:
+			default:
+			}
+		})
 	}()
-	<-ready
 	deadline := time.After(5 * time.Second)
 	// signal.Notify may not be in place yet; send until the trigger sees one.
 	for sent := false; !sent; {
