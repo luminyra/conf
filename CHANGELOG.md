@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [consul 0.5.0] - 2026-12-16
+
+Released as `consul/v0.5.0`.
+
+### Changed
+
+- consul: `KVConfig` carries `toml` tags instead of `yaml` tags, the examples use the key `config.toml`, and it requires conf v0.5.0.
+
 ## [0.5.0] - 2026-12-16
 
 Released as `v0.5.0`.
