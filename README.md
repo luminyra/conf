@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/conf/logo.webp" alt="Three stacked adjustment dials with a brass pointer." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/conf/logo-v5.webp" alt="Layered configuration cards in a wooden tray." width="96" height="96">
 
 # conf
 
