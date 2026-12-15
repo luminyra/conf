@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run the startup-source tests against an isolated agent.
 set -eu
-consul=$(docker run -d --rm -p 127.0.0.1::8500 hashicorp/consul:1.21 agent -dev -client=0.0.0.0)
+consul=$(docker run -d --rm -p 127.0.0.1::8500 hashicorp/consul:1.21.5@sha256:6126c30072690cb3173a450ff5bde120c3a01e11c9dccab83b1b2314d4c828bd agent -dev -client=0.0.0.0)
 trap 'docker stop "$consul" >/dev/null' EXIT
 export CONSUL_HTTP_ADDR="http://$(docker port "$consul" 8500/tcp)"
 wait_for() {
