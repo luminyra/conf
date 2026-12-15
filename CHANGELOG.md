@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+Released as `v0.5.0`.
+
+### Changed
+
+- The documentation and examples load TOML configuration: `Program{Decode: toml.Unmarshal, Keys: "toml"}`, `-config app.toml` and the Consul key `config.toml`. conf itself stays format-agnostic.
+
 ## [consul 0.4.0] - 2026-12-15
 
 Released as `consul/v0.4.0`.

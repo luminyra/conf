@@ -401,13 +401,13 @@ func TestPollDefaultInterval(t *testing.T) {
 
 func TestProgramWatch(t *testing.T) {
 	type Config struct {
-		Addr    string `yaml:"addr" flag:"addr" default:":8080" reload:"restart"`
-		Workers int    `yaml:"workers" env:"WORKERS" flag:"workers" default:"1"`
-		Level   string `yaml:"level" default:"info"`
+		Addr    string `toml:"addr" flag:"addr" default:":8080" reload:"restart"`
+		Workers int    `toml:"workers" env:"WORKERS" flag:"workers" default:"1"`
+		Level   string `toml:"level" default:"info"`
 	}
 	path := writeFile(t, "app.json", `{"Workers": 2, "Level": "debug"}`)
 	program := Program{
-		Name: "app", Decode: decodeJSONLoose, Keys: "yaml", Env: true,
+		Name: "app", Decode: decodeJSONLoose, Keys: "toml", Env: true,
 		Lookup: mapLookup(map[string]string{"APP_CONFIG": path}),
 		Output: new(bytes.Buffer),
 	}
@@ -436,7 +436,7 @@ func TestProgramWatch(t *testing.T) {
 	}
 
 	type Required struct {
-		URL string `yaml:"url" env:"URL" required:"true"`
+		URL string `toml:"url" env:"URL" required:"true"`
 	}
 	program.Lookup = mapLookup(nil)
 	_, err = program.Watch[Required](nil)

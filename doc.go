@@ -20,7 +20,7 @@
 // that -config names and the flags, and, when asked, the environment under
 // the program's name, with a -h that lists every setting:
 //
-//	cfg, err := conf.Program{Name: "app", Decode: yaml.Unmarshal, Keys: "yaml"}.Load[Config](os.Args[1:])
+//	cfg, err := conf.Program{Name: "app", Decode: toml.Unmarshal, Keys: "toml"}.Load[Config](os.Args[1:])
 //
 // There is no global state and no Get("key"): the program reads its
 // configuration as ordinary struct fields. conf depends only on the standard
@@ -105,8 +105,8 @@
 // atomic load:
 //
 //	live, err := conf.Watch[Config](conf.Reload{
-//		Sources:  []conf.Source{conf.File("app.yaml", yaml.Unmarshal), conf.Env("APP")},
-//		Triggers: []conf.Trigger{conf.Poll("app.yaml", time.Second), conf.Signal(syscall.SIGHUP)},
+//		Sources:  []conf.Source{conf.File("app.toml", toml.Unmarshal), conf.Env("APP")},
+//		Triggers: []conf.Trigger{conf.Poll("app.toml", time.Second), conf.Signal(syscall.SIGHUP)},
 //	})
 //	go live.Run(ctx) // or srv.Worker("conf", live.Run)
 //	cfg := live.Get()

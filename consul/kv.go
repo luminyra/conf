@@ -18,7 +18,7 @@ import (
 )
 
 // KVConfig selects a Consul KV entry and controls its startup read. Its tags
-// let github.com/luminyra/conf and YAML or JSON decoders fill it; nest it in
+// let github.com/luminyra/conf and TOML or JSON decoders fill it; nest it in
 // a bootstrap configuration under env:"CONSUL" to read CONSUL_ADDR,
 // CONSUL_KEY, CONSUL_TOKEN, CONSUL_TIMEOUT and CONSUL_OPTIONAL, with the
 // program's prefix when it has one. The names follow conf's prefixes, not
@@ -28,17 +28,17 @@ import (
 // conf.Env.
 type KVConfig struct {
 	// Addr is the agent URL. It defaults to http://127.0.0.1:8500.
-	Addr string `yaml:"addr" json:"addr" env:"ADDR" default:"http://127.0.0.1:8500" usage:"Consul agent URL"`
+	Addr string `toml:"addr" json:"addr" env:"ADDR" default:"http://127.0.0.1:8500" usage:"Consul agent URL"`
 	// Key is the required KV path, including any directory prefix.
-	Key string `yaml:"key" json:"key" env:"KEY" required:"true" usage:"Consul KV path of the configuration document"`
+	Key string `toml:"key" json:"key" env:"KEY" required:"true" usage:"Consul KV path of the configuration document"`
 	// Token is an optional ACL token.
-	Token string `yaml:"token" json:"token" env:"TOKEN" secret:"true" usage:"Consul ACL token"`
+	Token string `toml:"token" json:"token" env:"TOKEN" secret:"true" usage:"Consul ACL token"`
 	// Timeout bounds the request, including the response body. The default is five seconds.
-	Timeout time.Duration `yaml:"timeout" json:"timeout" env:"TIMEOUT" default:"5s" usage:"time limit of the Consul request"`
+	Timeout time.Duration `toml:"timeout" json:"timeout" env:"TIMEOUT" default:"5s" usage:"time limit of the Consul request"`
 	// Optional leaves the current configuration in place when the key is missing.
-	Optional bool `yaml:"optional" json:"optional" env:"OPTIONAL" usage:"carry on without the document when the key is missing"`
+	Optional bool `toml:"optional" json:"optional" env:"OPTIONAL" usage:"carry on without the document when the key is missing"`
 	// Client optionally supplies an HTTP client. It is not configurable.
-	Client *http.Client `yaml:"-" json:"-"`
+	Client *http.Client `toml:"-" json:"-"`
 }
 
 // Validate reports an invalid agent address or a negative timeout, each

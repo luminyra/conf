@@ -25,10 +25,10 @@ var (
 // the Consul KV entry that cfg selects changes, so that a [KV] source for
 // the same entry reads it again:
 //
-//	kv := consul.KVConfig{Key: "orders/config.yaml"}
+//	kv := consul.KVConfig{Key: "orders/config.toml"}
 //	program := conf.Program{
-//		Name: "orders", Decode: yaml.Unmarshal, Keys: "yaml",
-//		Sources: []conf.Source{consul.KV(kv, yaml.Unmarshal)},
+//		Name: "orders", Decode: toml.Unmarshal, Keys: "toml",
+//		Sources: []conf.Source{consul.KV(kv, toml.Unmarshal)},
 //	}
 //	live, err := program.Watch[Config](os.Args[1:], consul.Changes(kv))
 //

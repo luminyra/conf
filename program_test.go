@@ -248,18 +248,18 @@ func TestProgramFileHelp(t *testing.T) {
 
 func TestKeyPaths(t *testing.T) {
 	type Inner struct {
-		Port int `yaml:"port,omitempty"`
+		Port int `toml:"port,omitempty"`
 	}
 	type Embedded struct {
-		Debug bool `yaml:"debug"`
+		Debug bool `toml:"debug"`
 	}
 	keys := keyPaths(reflect.TypeFor[struct {
 		Embedded
-		Server  Inner `yaml:"server"`
+		Server  Inner `toml:"server"`
 		Name    string
-		Skipped string `yaml:"-"`
+		Skipped string `toml:"-"`
 		hidden  string
-	}](), "yaml")
+	}](), "toml")
 	want := map[string]string{"Debug": "debug", "Server": "server", "Server.Port": "server.port", "Name": "Name"}
 	if !reflect.DeepEqual(keys, want) {
 		t.Fatalf("keys = %v", keys)
@@ -267,17 +267,17 @@ func TestKeyPaths(t *testing.T) {
 	// An embedded struct with a key adds a level to the keys only, since
 	// its fields keep the Go paths of the struct that embeds it.
 	keys = keyPaths(reflect.TypeFor[struct {
-		Inner `yaml:"server"`
-	}](), "yaml")
+		Inner `toml:"server"`
+	}](), "toml")
 	if want := map[string]string{"Port": "server.port"}; !reflect.DeepEqual(keys, want) {
 		t.Fatalf("keys = %v", keys)
 	}
 	// A struct with a default or flag tag is read as a value, as Load
 	// reads it, so its fields have no keys.
 	keys = keyPaths(reflect.TypeFor[struct {
-		Limit Inner `yaml:"limit" default:"x"`
-		Inner `yaml:"inner" flag:"inner"`
-	}](), "yaml")
+		Limit Inner `toml:"limit" default:"x"`
+		Inner `toml:"inner" flag:"inner"`
+	}](), "toml")
 	if want := map[string]string{"Limit": "limit", "Inner": "inner"}; !reflect.DeepEqual(keys, want) {
 		t.Fatalf("keys = %v", keys)
 	}

@@ -11,7 +11,7 @@ conf loads your program's configuration into a plain Go struct, from defaults, a
 
 - **One struct, typed.** Tags on the fields say where each value comes from. After `Load`, configuration is ordinary field access: no `Get("key")`, no global state.
 - **Layers you choose.** `File`, `Env` and `Flags` are sources applied in the order you pass them, each overriding the last. A source is just a `func(cfg any) error`.
-- **Bring your own decoder.** Your application supplies the decoder. The Luminyra `codec` packages provide strict JSON, TOML and YAML decoding. The core uses the standard library and Luminyra foundation libraries.
+- **Bring your own decoder.** Your application supplies the decoder. The Luminyra `codec` packages provide strict TOML, JSON and YAML decoding. The core uses the standard library and Luminyra foundation libraries.
 - **Secrets done right.** `NAME_FILE` reads a secret mounted as a file, `secret:"true"` hides a field in logs and in the flag help, and `${NAME}` references in files expand only when you ask with `Expand`.
 - **Reload without restarting.** `Watch` returns a `Live` configuration that reads every layer again when a file, a signal or a Consul key changes. `Get` returns the current struct without locking; a new one replaces it only when it loads and validates cleanly, and fields tagged `reload:"restart"` keep their value until the next start.
 - **Every problem in one run.** A typo in an environment variable, a missing required value and a failed `Validate` all come back together, each as a `*FieldError` that names the field and its source.
@@ -131,13 +131,13 @@ Three things to notice:
 ### Load a service's configuration in one call
 
 ```go
-cfg, err := conf.Program{Name: "orders", Decode: yaml.Unmarshal, Keys: "yaml"}.Load[Config](os.Args[1:])
+cfg, err := conf.Program{Name: "orders", Decode: toml.Unmarshal, Keys: "toml"}.Load[Config](os.Args[1:])
 if errors.Is(err, flag.ErrHelp) {
 	os.Exit(0)
 }
 ```
 
-`Program` wires the usual layers for a long-running service: the defaults, then the YAML file that `-config` names, then the flags tagged in `Config`. `orders -h` lists the flags and every setting of the file with its usage, default, and whether it is required or secret. With `Keys: "yaml"`, the help and the errors name settings by their keys, such as `database.url`, rather than their Go paths, and `program.Redact(cfg)` logs the configuration under those keys, with the secrets hidden. `program.SecretNames[Config]()` gives the names of the secret fields, such as `signing_keys`, so a log handler can mask them wherever else they appear.
+`Program` wires the usual layers for a long-running service: the defaults, then the TOML file that `-config` names, then the flags tagged in `Config`. `orders -h` lists the flags and every setting of the file with its usage, default, and whether it is required or secret. With `Keys: "toml"`, the help and the errors name settings by their keys, such as `database.url`, rather than their Go paths, and `program.Redact(cfg)` logs the configuration under those keys, with the secrets hidden. `program.SecretNames[Config]()` gives the names of the secret fields, such as `signing_keys`, so a log handler can mask them wherever else they appear.
 
 Set `Env: true` to read the environment as well: `ORDERS_CONFIG` then names the file when `-config` does not, `${NAME}` in the file is expanded from the environment, and the `ORDERS_` variables override the file. The help then lists the variables instead of the keys.
 
@@ -145,8 +145,8 @@ To read a remote document as well, such as a Consul KV entry, add its source to 
 
 ```go
 program := conf.Program{
-	Name: "orders", Decode: yaml.Unmarshal, Keys: "yaml", Env: true,
-	Sources: []conf.Source{consul.KV(consul.KVConfig{Key: "orders/config.yaml"}, yaml.Unmarshal)},
+	Name: "orders", Decode: toml.Unmarshal, Keys: "toml", Env: true,
+	Sources: []conf.Source{consul.KV(consul.KVConfig{Key: "orders/config.toml"}, toml.Unmarshal)},
 }
 cfg, err := program.Load[Config](os.Args[1:])
 ```
@@ -160,11 +160,11 @@ A missing required setting is reported with what would set it, such as `conf: da
 ```go
 live, err := conf.Watch[Config](conf.Reload{
 	Sources: []conf.Source{
-		conf.File("app.yaml", yaml.Unmarshal),
+		conf.File("app.toml", toml.Unmarshal),
 		conf.Env("APP"),
 	},
 	Triggers: []conf.Trigger{
-		conf.Poll("app.yaml", time.Second), // the file's contents changed
+		conf.Poll("app.toml", time.Second), // the file's contents changed
 		conf.Signal(syscall.SIGHUP),        // an operator asked for a reload
 	},
 })
@@ -191,9 +191,9 @@ Some settings cannot change in a running process, such as a listen address. Tag 
 
 ```go
 type Config struct {
-	Addr   string        `yaml:"addr" default:":8080" reload:"restart"`
-	TLS    TLSConfig     `yaml:"tls" reload:"restart"`
-	Routes []RouteConfig `yaml:"routes"`
+	Addr   string        `toml:"addr" default:":8080" reload:"restart"`
+	TLS    TLSConfig     `toml:"tls" reload:"restart"`
+	Routes []RouteConfig `toml:"routes"`
 }
 ```
 
@@ -202,10 +202,10 @@ A pending value produces one notice until it changes or reverts. A reload that c
 With `Program`, `Watch` takes the command-line arguments and watches the file that `-config` names. Add a trigger for each source in `Sources`, such as `consul.Changes`, which holds a blocking query on the Consul key and fires as soon as it changes:
 
 ```go
-kv := consul.KVConfig{Key: "orders/config.yaml"}
+kv := consul.KVConfig{Key: "orders/config.toml"}
 program := conf.Program{
-	Name: "orders", Decode: yaml.Unmarshal, Keys: "yaml", Env: true,
-	Sources: []conf.Source{consul.KV(kv, yaml.Unmarshal)},
+	Name: "orders", Decode: toml.Unmarshal, Keys: "toml", Env: true,
+	Sources: []conf.Source{consul.KV(kv, toml.Unmarshal)},
 }
 live, err := program.Watch[Config](os.Args[1:], consul.Changes(kv))
 ```
@@ -218,13 +218,13 @@ Give a nested struct an `env` tag, and it prefixes the `env` tags inside it. A l
 
 ```go
 type PoolConfig struct {
-	URL      string `yaml:"url" env:"URL" required:"true" secret:"true"`
-	MaxConns int    `yaml:"max_conns" env:"MAX_CONNS" default:"10"`
+	URL      string `toml:"url" env:"URL" required:"true" secret:"true"`
+	MaxConns int    `toml:"max_conns" env:"MAX_CONNS" default:"10"`
 }
 
 type Config struct {
-	Primary PoolConfig `yaml:"primary" env:"PRIMARY"` // APP_PRIMARY_URL, APP_PRIMARY_MAX_CONNS
-	Replica PoolConfig `yaml:"replica" env:"REPLICA"` // APP_REPLICA_URL, APP_REPLICA_MAX_CONNS
+	Primary PoolConfig `toml:"primary" env:"PRIMARY"` // APP_PRIMARY_URL, APP_PRIMARY_MAX_CONNS
+	Replica PoolConfig `toml:"replica" env:"REPLICA"` // APP_REPLICA_URL, APP_REPLICA_MAX_CONNS
 }
 ```
 
@@ -238,13 +238,13 @@ APP_DATABASE_URL_FILE=/run/secrets/db_url ./app
 
 conf reads the file and drops one trailing newline. Setting both `APP_DATABASE_URL` and `APP_DATABASE_URL_FILE` is an error, because it is not clear which one you meant.
 
-### Decode JSON, TOML or YAML with codec
+### Decode TOML, JSON or YAML with codec
 
-Pass the `Unmarshal` function from the package for your file format. Each decoder rejects unknown struct fields and accepts duration strings such as `"30s"`.
+Pass the `Unmarshal` function from the package for your file format. The Luminyra services read TOML; JSON and YAML work the same way. Each decoder rejects unknown struct fields and accepts duration strings such as `"30s"`.
 
 ```go
-conf.File("app.json", json.Unmarshal) // import "github.com/luminyra/codec/json"
 conf.File("app.toml", toml.Unmarshal) // import "github.com/luminyra/codec/toml"
+conf.File("app.json", json.Unmarshal) // import "github.com/luminyra/codec/json"
 conf.File("app.yaml", yaml.Unmarshal) // import "github.com/luminyra/codec/yaml"
 ```
 

@@ -17,7 +17,7 @@ import (
 // Program loads the configuration of a command from its configuration
 // file and its flags:
 //
-//	cfg, err := conf.Program{Name: "ward", Decode: yaml.Unmarshal, Keys: "yaml"}.Load[Config](os.Args[1:])
+//	cfg, err := conf.Program{Name: "ward", Decode: toml.Unmarshal, Keys: "toml"}.Load[Config](os.Args[1:])
 //
 // [Program.Load] reads, in order of increasing precedence:
 //
@@ -38,11 +38,11 @@ type Program struct {
 	// Name names the command in the help and, in upper case, prefixes its
 	// environment variables. It is required.
 	Name string
-	// Decode decodes the configuration file, such as yaml.Unmarshal from
-	// github.com/luminyra/codec/yaml. Nil means the command reads no file
+	// Decode decodes the configuration file, such as toml.Unmarshal from
+	// github.com/luminyra/codec/toml. Nil means the command reads no file
 	// and has no -config flag.
 	Decode func(data []byte, v any) error
-	// Keys is the struct tag that names the file's keys, such as "yaml".
+	// Keys is the struct tag that names the file's keys, such as "toml".
 	// The help and the errors then name each setting by its key, such as
 	// server.timeout, instead of its Go path, Server.Timeout.
 	Keys string
@@ -62,8 +62,8 @@ type Program struct {
 	// document here, such as consul.KV from github.com/luminyra/conf/consul:
 	//
 	//	program := conf.Program{
-	//		Name: "orders", Decode: yaml.Unmarshal, Keys: "yaml", Env: true,
-	//		Sources: []conf.Source{consul.KV(consul.KVConfig{Key: "orders/config.yaml"}, yaml.Unmarshal)},
+	//		Name: "orders", Decode: toml.Unmarshal, Keys: "toml", Env: true,
+	//		Sources: []conf.Source{consul.KV(consul.KVConfig{Key: "orders/config.toml"}, toml.Unmarshal)},
 	//	}
 	//
 	// Load does not run them when the command line asks for -h.
