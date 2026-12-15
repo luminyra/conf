@@ -44,7 +44,7 @@ var (
 // are not followed.
 //
 // Changes returns an error, which the Live reports, only when cfg names no
-// key, has an invalid address or a negative timeout; otherwise it runs
+// key, has an invalid address or a timeout incompatible with blocking queries; otherwise it runs
 // until its context is done.
 func Changes(cfg KVConfig) conf.Trigger {
 	return func(ctx context.Context, notify func()) error {
@@ -65,6 +65,9 @@ func Changes(cfg KVConfig) conf.Trigger {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		limit := changesWait + changesWait/16 + cmp.Or(cfg.Timeout, 5*time.Second) // Consul adds up to wait/16 of jitter
 
+		if limit <= 0 || client.Timeout > 0 && client.Timeout < limit {
+			return errors.New("consul: Changes: client timeout must cover the blocking wait, jitter and request timeout")
+		}
 		var (
 			index   uint64 // last index seen; 0 before the first answer
 			started bool

@@ -211,3 +211,11 @@ func TestChangesLive(t *testing.T) {
 		t.Fatal("the configuration did not reload")
 	}
 }
+
+func TestShortClientTimeout(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := Changes(KVConfig{Key: "k", Client: &http.Client{Timeout: time.Minute}})(ctx, func() {}); err == nil {
+		t.Error("timeout shorter than blocking query")
+	}
+}

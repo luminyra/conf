@@ -49,6 +49,7 @@ type Live[T any] struct {
 	current  atomic.Pointer[T]
 	load     func(fix func(reflect.Value) []error) (T, error)
 	restart  []field
+	pending  map[string]any // proposed restart values from the last successful reload
 	triggers []Trigger
 	debounce time.Duration
 	running  atomic.Bool
@@ -143,15 +144,17 @@ func (l *Live[T]) Reload() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	old := l.current.Load()
+	pending := make(map[string]any)
 	var notices []error
 	cfg, err := l.load(func(rv reflect.Value) []error {
-		notices = l.keep(reflect.ValueOf(old).Elem(), rv)
+		notices = l.keep(reflect.ValueOf(old).Elem(), rv, pending)
 		return nil
 	})
 	if err != nil {
 		l.report(err)
 		return err
 	}
+	l.pending = pending
 	for _, n := range notices {
 		l.report(n)
 	}
@@ -169,15 +172,19 @@ func (l *Live[T]) Reload() error {
 }
 
 // keep sets each field tagged reload:"restart" in next to its value in old,
-// and returns a notice for each one that differed.
-func (l *Live[T]) keep(old, next reflect.Value) []error {
+// and returns a notice for each newly proposed change.
+func (l *Live[T]) keep(old, next reflect.Value, pending map[string]any) []error {
 	var notices []error
 	for _, f := range l.restart {
 		was, now := old.FieldByIndex(f.index), next.FieldByIndex(f.index)
 		if reflect.DeepEqual(was.Interface(), now.Interface()) {
 			continue
 		}
+		pending[f.path] = now.Interface()
 		now.Set(was)
+		if previous, ok := l.pending[f.path]; ok && reflect.DeepEqual(previous, pending[f.path]) {
+			continue
+		}
 		notices = append(notices, &FieldError{Path: f.path, Source: "reload", Err: ErrRestart})
 	}
 	return notices

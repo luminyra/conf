@@ -185,6 +185,8 @@ cfg := live.Get()
 
 A reload applies the defaults and every source again, in the same order, then checks the `required` fields and the `Validate` methods, exactly as `Load` does. If anything fails, the program keeps the last good configuration and the `OnError` functions receive every problem at once. If the result equals the current configuration, nothing happens. Otherwise `Get` returns the new struct from then on, and the `OnChange` functions run with the old and the new one. The struct `Get` returns never changes, so a request that reads it once sees one consistent configuration from start to end.
 
+Use SIGHUP for reloads and SIGUSR2 for srv binary upgrades. For Consul changes, leave the HTTP client timeout unset or allow five minutes plus 1/16 jitter and the configured request timeout.
+
 Some settings cannot change in a running process, such as a listen address. Tag them `reload:"restart"`, on a field or on a whole section:
 
 ```go
@@ -195,7 +197,7 @@ type Config struct {
 }
 ```
 
-A reload that changes such a field keeps its old value, applies the rest, and reports a `*FieldError` that wraps `conf.ErrRestart`, so a route change is never held back by an address that also changed.
+A pending value produces one notice until it changes or reverts. A reload that changes such a field keeps its old value, applies the rest, and reports a `*FieldError` that wraps `conf.ErrRestart`, so a route change is never held back by an address that also changed.
 
 With `Program`, `Watch` takes the command-line arguments and watches the file that `-config` names. Add a trigger for each source in `Sources`, such as `consul.Changes`, which holds a blocking query on the Consul key and fires as soon as it changes:
 

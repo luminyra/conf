@@ -483,3 +483,22 @@ func TestFieldsRestart(t *testing.T) {
 		t.Fatalf("restart fields = %q, want %q", restart, want)
 	}
 }
+
+func TestRestartNoticeTransitions(t *testing.T) {
+	path := writeFile(t, "app.json", `{"server":{"addr":"a"}}`)
+	live, err := Watch[liveConfig](Reload{Sources: []Source{File(path, decodeJSON)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec recorder
+	rec.attach(live)
+	for i, addr := range []string{"b", "b", "c", "a", "c"} {
+		rewrite(t, path, `{"server":{"addr":"`+addr+`"}}`)
+		if err := live.Reload(); err != nil {
+			t.Fatal(err)
+		}
+		if len(rec.errs) != []int{1, 1, 2, 2, 3}[i] {
+			t.Fatalf("step %d: %v", i, rec.errs)
+		}
+	}
+}

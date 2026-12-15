@@ -6,6 +6,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Suppress repeated restart notices for unchanged proposals and reject HTTP timeouts too short for Consul blocking queries.
+
 - Guard the Unix signal test against SIGHUP during trigger registration.
 
 
