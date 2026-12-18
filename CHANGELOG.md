@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- consul: `Changes` backs off with a `resil.Retry` policy and requires resil v0.7.0; the waits are unchanged, from one second doubling to thirty.
+
 ## [consul 0.5.0] - 2026-12-16
 
 Released as `consul/v0.5.0`.

@@ -145,7 +145,7 @@ func TestChangesInvalid(t *testing.T) {
 
 func TestChangesStopsWhileBackingOff(t *testing.T) {
 	shortTiming(t)
-	changesMinBackoff = time.Hour
+	changesMinBackoff, changesMaxBackoff = time.Hour, time.Hour
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("no index header"))
 	}))

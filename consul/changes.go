@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/luminyra/conf"
+	"github.com/luminyra/resil"
 )
 
 // Timing of [Changes], variables so that tests can shorten them.
@@ -72,7 +73,8 @@ func Changes(cfg KVConfig) conf.Trigger {
 			index   uint64 // last index seen; 0 before the first answer
 			started bool
 			failing bool
-			backoff = changesMinBackoff
+			retry   = resil.Retry{Delay: changesMinBackoff, MaxDelay: changesMaxBackoff, Multiplier: 2}
+			failed  int // failed requests in a row
 		)
 		for {
 			next, err := modifyIndex(ctx, &client, endpoint, cfg.Token, index, limit)
@@ -84,18 +86,16 @@ func Changes(cfg KVConfig) conf.Trigger {
 					failing = true
 					notify() // the KV source reports what failed
 				}
-				select {
-				case <-ctx.Done():
+				failed++
+				if !retry.Wait(ctx, failed) {
 					return nil
-				case <-time.After(backoff):
 				}
-				backoff = min(backoff*2, changesMaxBackoff)
 				continue
 			}
 			if !started || failing || next != index {
 				notify()
 			}
-			started, failing, backoff = true, false, changesMinBackoff
+			started, failing, failed = true, false, 0
 			// Consul's guidance: an index that goes backwards, such as after
 			// a snapshot restore, starts over, and an index is never zero.
 			index = max(next, 1)
