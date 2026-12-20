@@ -20,6 +20,7 @@ var (
 	changesWait       = 5 * time.Minute  // how long Consul holds a blocking query
 	changesMinBackoff = time.Second      // first wait after a failed request
 	changesMaxBackoff = 30 * time.Second // longest wait between failed requests
+	changesMinGap     = time.Second      // shortest time between two successful queries
 )
 
 // Changes returns a trigger that notifies a conf.Live configuration when
@@ -40,7 +41,8 @@ var (
 // index moves, including when the entry is created or deleted, and when the
 // agent fails, so that the KV source reports the failure through the
 // Live's OnError functions; it then retries with a backoff of one second
-// doubling to thirty. Cfg.Timeout bounds each request beyond the time
+// doubling to thirty. Queries start at least a second apart, because Consul
+// can answer a blocking query early with an unchanged index. Cfg.Timeout bounds each request beyond the time
 // Consul holds it. As with KV, the token travels in a header and redirects
 // are not followed.
 //
@@ -77,6 +79,7 @@ func Changes(cfg KVConfig) conf.Trigger {
 			failed  int // failed requests in a row
 		)
 		for {
+			sent := time.Now()
 			next, err := modifyIndex(ctx, &client, endpoint, cfg.Token, index, limit)
 			if ctx.Err() != nil {
 				return nil
@@ -99,7 +102,26 @@ func Changes(cfg KVConfig) conf.Trigger {
 			// Consul's guidance: an index that goes backwards, such as after
 			// a snapshot restore, starts over, and an index is never zero.
 			index = max(next, 1)
+			// Consul may answer a blocking query early, even with the same
+			// index, so space the queries out instead of spinning.
+			if wait := changesMinGap - time.Since(sent); wait > 0 {
+				if !sleep(ctx, wait) {
+					return nil
+				}
+			}
 		}
+	}
+}
+
+// sleep waits for d and reports false if ctx ends first.
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
 	}
 }
 

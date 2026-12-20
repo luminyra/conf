@@ -68,6 +68,10 @@ func (e fieldError) Unwrap() error { return e.err }
 
 var errInvalidAddr = errors.New("invalid agent address")
 
+// maxValue bounds the KV response that KV reads. Consul itself limits a KV
+// value to 512 KiB by default; the margin leaves room for raised limits.
+const maxValue = 1 << 20
+
 // agentURL parses addr, or the default address when it is empty, as an
 // http or https URL without credentials.
 func agentURL(addr string) (*url.URL, error) {
@@ -130,9 +134,12 @@ func KV(cfg KVConfig, decode func(data []byte, v any) error) conf.Source {
 		if resp.StatusCode != http.StatusOK {
 			return fail(fmt.Sprintf("agent returned HTTP %d", resp.StatusCode))
 		}
-		data, err := io.ReadAll(resp.Body)
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxValue+1))
 		if err != nil {
 			return wrap("could not read response", err)
+		}
+		if len(data) > maxValue {
+			return fail(fmt.Sprintf("value is larger than %d bytes", maxValue))
 		}
 		if err := decode(data, v); err != nil {
 			return wrap("could not decode value", err)

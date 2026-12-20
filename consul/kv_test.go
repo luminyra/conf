@@ -189,3 +189,14 @@ func TestKVConfigValidate(t *testing.T) {
 		t.Fatalf("Validate = %q", got)
 	}
 }
+
+func TestKVRejectsOversizedValue(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(strings.Repeat(" ", maxValue+1)))
+	}))
+	defer s.Close()
+	_, err := conf.Load[settings](KV(KVConfig{Addr: s.URL, Key: "orders"}, json.Unmarshal))
+	if err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatal(err)
+	}
+}

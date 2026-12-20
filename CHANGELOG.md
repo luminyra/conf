@@ -6,6 +6,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.1, consul 0.5.2] - 2026-12-20
+
+Released as `v0.5.1` and `consul/v0.5.2`.
+
+### Fixed
+
+- `Live` no longer reports a change, and runs `OnChange`, on every reload of a configuration that has a func field: two funcs are equal when they point to the same function. The same comparison decides whether a `reload:"restart"` field changed.
+- consul: `Changes` starts its queries at least a second apart. Consul can answer a blocking query early with an unchanged index, which made it query in a tight loop.
+- consul: `KV` refuses a response larger than 1 MiB instead of reading it whole into memory.
+
+### Changed
+
+- consul: the `Changes` tests run on `testing/synctest` with in-memory `httptest.NewTestServer` servers instead of shortened timings and real sleeps.
+
 ## [consul 0.5.1] - 2026-12-18
 
 Released as `consul/v0.5.1`.

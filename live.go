@@ -158,7 +158,7 @@ func (l *Live[T]) Reload() error {
 	for _, n := range notices {
 		l.report(n)
 	}
-	if reflect.DeepEqual(old, &cfg) {
+	if same(reflect.ValueOf(old).Elem(), reflect.ValueOf(&cfg).Elem()) {
 		return nil
 	}
 	l.current.Store(&cfg)
@@ -177,12 +177,12 @@ func (l *Live[T]) keep(old, next reflect.Value, pending map[string]any) []error 
 	var notices []error
 	for _, f := range l.restart {
 		was, now := old.FieldByIndex(f.index), next.FieldByIndex(f.index)
-		if reflect.DeepEqual(was.Interface(), now.Interface()) {
+		if same(was, now) {
 			continue
 		}
 		pending[f.path] = now.Interface()
 		now.Set(was)
-		if previous, ok := l.pending[f.path]; ok && reflect.DeepEqual(previous, pending[f.path]) {
+		if previous, ok := l.pending[f.path]; ok && same(reflect.ValueOf(previous), reflect.ValueOf(pending[f.path])) {
 			continue
 		}
 		notices = append(notices, &FieldError{Path: f.path, Source: "reload", Err: ErrRestart})

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/luminyra/conf"
@@ -65,18 +66,14 @@ func (f *fakeKV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(f.value))
 }
 
-func shortTiming(t *testing.T) {
-	wait, minB, maxB := changesWait, changesMinBackoff, changesMaxBackoff
-	changesWait, changesMinBackoff, changesMaxBackoff = time.Second, 10*time.Millisecond, 20*time.Millisecond
-	t.Cleanup(func() { changesWait, changesMinBackoff, changesMaxBackoff = wait, minB, maxB })
-}
-
-// expect waits for one notification and fails on timeout.
+// expect checks that exactly one notification is pending once every
+// goroutine in the bubble is blocked.
 func expect(t *testing.T, ch <-chan struct{}, what string) {
 	t.Helper()
+	synctest.Wait()
 	select {
 	case <-ch:
-	case <-time.After(5 * time.Second):
+	default:
 		t.Fatalf("no notification: %s", what)
 	}
 }
@@ -84,51 +81,95 @@ func expect(t *testing.T, ch <-chan struct{}, what string) {
 // quiet fails if a notification arrives within d.
 func quiet(t *testing.T, ch <-chan struct{}, d time.Duration, what string) {
 	t.Helper()
+	time.Sleep(d)
+	synctest.Wait()
 	select {
 	case <-ch:
 		t.Fatalf("unexpected notification: %s", what)
-	case <-time.After(d):
+	default:
+	}
+}
+
+// watch runs Changes against handler on an in-memory server and returns
+// the notifications and a stop function that cancels it and checks its
+// result. Call it inside a synctest bubble.
+func watch(t *testing.T, handler http.Handler, cfg KVConfig) (<-chan struct{}, func()) {
+	srv := httptest.NewTestServer(t, handler)
+	cfg.Addr, cfg.Client = srv.URL, srv.Client()
+	notified := make(chan struct{}, 16)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error)
+	go func() { done <- Changes(cfg)(ctx, func() { notified <- struct{}{} }) }()
+	return notified, func() {
+		t.Helper()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Changes = %v", err)
+		}
 	}
 }
 
 func TestChanges(t *testing.T) {
-	shortTiming(t)
-	kv := newFakeKV(`{"workers":3}`)
-	srv := httptest.NewServer(kv)
-	defer srv.Close()
+	synctest.Test(t, func(t *testing.T) {
+		kv := newFakeKV(`{"workers":3}`)
+		notified, stop := watch(t, kv, KVConfig{Key: "app/config", Token: "secret"})
+		expect(t, notified, "start")
+		quiet(t, notified, 10*time.Minute, "nothing changed")
+		kv.set(`{"workers":4}`, 11, 0)
+		expect(t, notified, "value changed")
+		time.Sleep(changesMinGap)
+		kv.set("", 12, 0)
+		expect(t, notified, "key deleted")
+		time.Sleep(changesMinGap)
+		kv.set("", 12, http.StatusInternalServerError)
+		expect(t, notified, "agent failing")
+		quiet(t, notified, time.Minute, "still failing")
+		kv.set(`{"workers":5}`, 3, 0) // index went backwards, as after a restore
+		quiet(t, nil, changesMaxBackoff, "")
+		expect(t, notified, "agent recovered")
+		stop()
 
-	notified := make(chan struct{}, 16)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error)
-	trigger := Changes(KVConfig{Addr: srv.URL, Key: "app/config", Token: "secret"})
-	go func() { done <- trigger(ctx, func() { notified <- struct{}{} }) }()
-
-	expect(t, notified, "start")
-	quiet(t, notified, 100*time.Millisecond, "nothing changed")
-	kv.set(`{"workers":4}`, 11, 0)
-	expect(t, notified, "value changed")
-	kv.set("", 12, 0)
-	expect(t, notified, "key deleted")
-	kv.set("", 12, http.StatusInternalServerError)
-	expect(t, notified, "agent failing")
-	quiet(t, notified, 100*time.Millisecond, "still failing")
-	kv.set(`{"workers":5}`, 3, 0) // index went backwards, as after a restore
-	expect(t, notified, "agent recovered")
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("Changes = %v", err)
-	}
-
-	kv.mu.Lock()
-	defer kv.mu.Unlock()
-	if kv.queries[0] != "" || kv.queries[1] != "index=10&wait=1s" {
-		t.Fatalf("queries = %q", kv.queries[:2])
-	}
-	for _, tok := range kv.tokens {
-		if tok != "secret" {
-			t.Fatalf("token header = %q", tok)
+		kv.mu.Lock()
+		defer kv.mu.Unlock()
+		if kv.queries[0] != "" || kv.queries[1] != "index=10&wait=5m0s" {
+			t.Fatalf("queries = %q", kv.queries[:2])
 		}
-	}
+		for _, tok := range kv.tokens {
+			if tok != "secret" {
+				t.Fatalf("token header = %q", tok)
+			}
+		}
+	})
+}
+
+// An agent that answers blocking queries at once with the same index must
+// not make Changes spin: queries stay changesMinGap apart.
+func TestChangesSpacesEarlyAnswers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var (
+			mu    sync.Mutex
+			times []time.Time
+		)
+		notified, stop := watch(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			times = append(times, time.Now())
+			mu.Unlock()
+			w.Header().Set("X-Consul-Index", "7")
+		}), KVConfig{Key: "k"})
+		expect(t, notified, "start")
+		quiet(t, notified, 10*time.Second, "index unchanged")
+		stop()
+		mu.Lock()
+		defer mu.Unlock()
+		if len(times) < 5 || len(times) > 12 {
+			t.Fatalf("%d queries in 10s", len(times))
+		}
+		for i := 1; i < len(times); i++ {
+			if gap := times[i].Sub(times[i-1]); gap < changesMinGap {
+				t.Fatalf("query %d came %s after the previous one", i, gap)
+			}
+		}
+	})
 }
 
 func TestChangesInvalid(t *testing.T) {
@@ -144,72 +185,58 @@ func TestChangesInvalid(t *testing.T) {
 }
 
 func TestChangesStopsWhileBackingOff(t *testing.T) {
-	shortTiming(t)
-	changesMinBackoff, changesMaxBackoff = time.Hour, time.Hour
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("no index header"))
-	}))
-	defer srv.Close()
-	notified := make(chan struct{}, 1)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error)
-	go func() { done <- Changes(KVConfig{Addr: srv.URL, Key: "k"})(ctx, func() { notified <- struct{}{} }) }()
-	expect(t, notified, "failure")
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		notified, stop := watch(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte("no index header"))
+		}), KVConfig{Key: "k"})
+		expect(t, notified, "failure")
+		stop()
+	})
 }
 
 func TestChangesStopsDuringQuery(t *testing.T) {
-	shortTiming(t)
-	kv := newFakeKV("{}")
-	srv := httptest.NewServer(kv)
-	defer srv.Close()
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error)
-	started := make(chan struct{}, 1)
-	go func() {
-		done <- Changes(KVConfig{Addr: srv.URL, Key: "k"})(ctx, func() { started <- struct{}{} })
-	}()
-	expect(t, started, "start")
-	time.Sleep(50 * time.Millisecond) // the blocking query is in flight
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		kv := newFakeKV("{}")
+		notified, stop := watch(t, kv, KVConfig{Key: "k"})
+		expect(t, notified, "start")
+		time.Sleep(time.Minute) // the blocking query is in flight
+		stop()
+	})
 }
 
 func TestChangesLive(t *testing.T) {
-	shortTiming(t)
-	kv := newFakeKV(`{"workers":3}`)
-	srv := httptest.NewServer(kv)
-	defer srv.Close()
-	cfg := KVConfig{Addr: srv.URL, Key: "app/config"}
-	live, err := conf.Watch[settings](conf.Reload{
-		Sources:  []conf.Source{KV(cfg, json.Unmarshal)},
-		Triggers: []conf.Trigger{Changes(cfg)},
-		Debounce: -1,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	changed := make(chan int, 4)
-	live.OnChange(func(_, new *settings) { changed <- new.Workers })
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go live.Run(ctx)
-
-	time.Sleep(100 * time.Millisecond)
-	kv.set(`{"workers":7}`, 11, 0)
-	select {
-	case n := <-changed:
-		if n != 7 || live.Get().Workers != 7 {
-			t.Fatalf("workers = %d", n)
+	synctest.Test(t, func(t *testing.T) {
+		kv := newFakeKV(`{"workers":3}`)
+		srv := httptest.NewTestServer(t, kv)
+		cfg := KVConfig{Addr: srv.URL, Key: "app/config", Client: srv.Client()}
+		live, err := conf.Watch[settings](conf.Reload{
+			Sources:  []conf.Source{KV(cfg, json.Unmarshal)},
+			Triggers: []conf.Trigger{Changes(cfg)},
+			Debounce: -1,
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the configuration did not reload")
-	}
+		changed := make(chan int, 4)
+		live.OnChange(func(_, new *settings) { changed <- new.Workers })
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { live.Run(ctx); close(done) }()
+
+		time.Sleep(time.Minute)
+		kv.set(`{"workers":7}`, 11, 0)
+		synctest.Wait()
+		select {
+		case n := <-changed:
+			if n != 7 || live.Get().Workers != 7 {
+				t.Fatalf("workers = %d", n)
+			}
+		default:
+			t.Fatal("the configuration did not reload")
+		}
+		cancel()
+		<-done
+	})
 }
 
 func TestShortClientTimeout(t *testing.T) {
