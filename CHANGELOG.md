@@ -6,9 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [consul 0.6.0] - 2026-12-23
+
+Released as `consul/v0.6.0`.
+
 ### Changed
 
 - consul: `KVConfig.Validate` returns a veto error, as other libraries do. conf reports the same fields, `addr` and `timeout`; a negative timeout now reads "must be at least 0s".
+- consul requires conf v0.6.0.
 
 ### Fixed
 

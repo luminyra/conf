@@ -1,9 +1,9 @@
 github.com/luminyra/coll v0.1.2 h1:B5M4L97SoAKq3v9c8dU8gbfcUUCKtajZwD79IwZM+Hw=
 github.com/luminyra/coll v0.1.2/go.mod h1:KMnbacqVKclcE2bJinFOmZBV95NnD1yRd6xuq/kY7iA=
-github.com/luminyra/conc v0.4.0 h1:cDTZLWE9AH1j8HKOID4gF/ypaJZbNf1BXTz8GFTK2Hc=
-github.com/luminyra/conc v0.4.0/go.mod h1:wGEC8Q77KshiNth1dMiBZdFWc/IaQqQ5qmI9pHX3shk=
-github.com/luminyra/conf v0.5.0 h1:OGkqbbQRT7813U/62lYubAYKPHa41TGq0QQpIhff9FA=
-github.com/luminyra/conf v0.5.0/go.mod h1:YdEGKBYVVf093TYz/SqOcfDOdjMkTMLpXAWN/Y2Z7w8=
+github.com/luminyra/conc v0.6.0 h1:XakhcKwfMDQD8gMKn555HVnofy+rgvfuAdTFXZjdxcY=
+github.com/luminyra/conc v0.6.0/go.mod h1:wGEC8Q77KshiNth1dMiBZdFWc/IaQqQ5qmI9pHX3shk=
+github.com/luminyra/conf v0.6.0 h1:DB/ZK9VwTtGRXHlXVejuxb0mOkQ5xN/ywCllrm7hB6U=
+github.com/luminyra/conf v0.6.0/go.mod h1:QaK9noAPjZ3yGiStrVWj8XwRBUbRVtNNkpqboFK9Mlo=
 github.com/luminyra/fp v0.3.0 h1:1pTdDi2gYOiZmXLiSzztl6QW+Ug6bxKJWpCMPjlMT+E=
 github.com/luminyra/fp v0.3.0/go.mod h1:PGgq34zIDXOg9MEN59SwlUvdlk0i7164DnqtDK+xYXA=
 github.com/luminyra/resil v0.7.0 h1:FMscUsUGIDhFwk3cHHsN+Z4MqoHoyUdtywe5AvjoCuA=
