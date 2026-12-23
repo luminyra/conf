@@ -10,6 +10,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 )
@@ -34,6 +35,11 @@ import (
 // prints the flags and every setting, with its usage, default and whether
 // it is required or secret, and makes Load return an error that wraps
 // [flag.ErrHelp].
+//
+// The flags are the whole command line: an argument that is not a flag, such
+// as a mistyped subcommand, is an error. The flag package stops reading at
+// it, so -config after it would name no file. A command with subcommands
+// takes its name off args before it calls Load or Watch.
 type Program struct {
 	// Name names the command in the help and, in upper case, prefixes its
 	// environment variables. It is required.
@@ -72,9 +78,13 @@ type Program struct {
 
 // Load returns the configuration T of the command run with args, the
 // command-line arguments without the program name. Like [Load], it reports
-// every problem at once.
+// every problem at once, except that it reads nothing more when args holds an
+// argument that is not a flag.
 func (p Program) Load[T any](args []string) (T, error) {
-	sources, _, finish := p.plan[T](args)
+	sources, _, finish, err := p.plan[T](args)
+	if err != nil {
+		return *new(T), err
+	}
 	cfg, err := Load[T](sources...)
 	return cfg, finish(err)
 }
@@ -91,7 +101,10 @@ func (p Program) Load[T any](args []string) (T, error) {
 // overriding the file and Sources. Errors are reported like those of Load,
 // named by their keys when Keys is set.
 func (p Program) Watch[T any](args []string, triggers ...Trigger) (*Live[T], error) {
-	sources, path, finish := p.plan[T](args)
+	sources, path, finish, err := p.plan[T](args)
+	if err != nil {
+		return nil, err
+	}
 	if path != "" {
 		triggers = append([]Trigger{Poll(path, 0)}, triggers...)
 	}
@@ -101,8 +114,8 @@ func (p Program) Watch[T any](args []string, triggers ...Trigger) (*Live[T], err
 // plan returns the sources that [Program.Load] applies for args, the path
 // of the configuration file, if any, and finish, which names the fields of
 // an error from those sources by their keys and adds hints to the missing
-// ones.
-func (p Program) plan[T any](args []string) (sources []Source, path string, finish func(error) error) {
+// ones. It fails for args with an argument that is not a flag.
+func (p Program) plan[T any](args []string) (sources []Source, path string, finish func(error) error, err error) {
 	if p.Name == "" {
 		panic("conf: Program without a Name")
 	}
@@ -119,7 +132,10 @@ func (p Program) plan[T any](args []string) (sources []Source, path string, fini
 	fs.SetOutput(cmp.Or[io.Writer](p.Output, os.Stderr))
 	fs.Usage = func() { p.usage(fs, Fields[T](), keys) }
 
-	path, given, help := scanArgs(reflect.TypeFor[T](), args, p.Decode != nil)
+	path, given, help, err := scanArgs(reflect.TypeFor[T](), args, p.Decode != nil)
+	if err != nil {
+		return nil, "", nil, err
+	}
 	if !help {
 		sources = slices.Clip(p.Sources)
 	}
@@ -153,7 +169,7 @@ func (p Program) plan[T any](args []string) (sources []Source, path string, fini
 		}
 		return err
 	}
-	return sources, path, finish
+	return sources, path, finish, nil
 }
 
 // hintMissing adds to each missing required field in err the environment
@@ -218,8 +234,9 @@ func (p Program) envPrefix() string {
 // is set, -config, so that it knows which flags take a value. The file must
 // be read before the environment, and so before [Flags] parses args. It
 // returns the value of -config, whether args gives one, and whether args
-// asks for the help, so that Load does not query remote sources for -h.
-func scanArgs(t reflect.Type, args []string, config bool) (path string, given, help bool) {
+// asks for the help, so that Load does not query remote sources for -h. It
+// fails for an argument that is not a flag, where the flag package stops.
+func scanArgs(t reflect.Type, args []string, config bool) (path string, given, help bool, err error) {
 	fs := flag.NewFlagSet("", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
@@ -239,12 +256,34 @@ func scanArgs(t reflect.Type, args []string, config bool) (path string, given, h
 		p = fs.String("config", "", "")
 	}
 	// Flags reports bad arguments; -config may come before them.
-	help = errors.Is(fs.Parse(args), flag.ErrHelp)
+	switch parseErr := fs.Parse(args); {
+	case parseErr != nil:
+		help = errors.Is(parseErr, flag.ErrHelp)
+	case fs.NArg() > 0:
+		return "", false, false, &FieldError{Source: "flag", Err: extraArgument(fs, args)}
+	}
 	if p == nil {
-		return "", false, help
+		return "", false, help, nil
 	}
 	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "config" })
-	return *p, given, help
+	return *p, given, help, nil
+}
+
+// extraArgument returns the error for the first argument that fs left
+// unread. A bool flag takes its value only after an equals sign, so
+// "-verbose false" leaves false.
+func extraArgument(fs *flag.FlagSet, args []string) error {
+	extra := fs.Arg(0)
+	if i := len(args) - fs.NArg() - 1; i >= 0 && strings.HasPrefix(args[i], "-") {
+		name := strings.TrimLeft(args[i], "-")
+		if f := fs.Lookup(name); f != nil {
+			b, ok := f.Value.(interface{ IsBoolFlag() bool })
+			if _, err := strconv.ParseBool(extra); err == nil && ok && b.IsBoolFlag() {
+				return fmt.Errorf("unexpected argument %q; write -%s=%s", extra, name, extra)
+			}
+		}
+	}
+	return fmt.Errorf("unexpected argument %q", extra)
 }
 
 // usage prints the flags, then the settings: the environment variables

@@ -139,6 +139,8 @@ if errors.Is(err, flag.ErrHelp) {
 
 `Program` wires the usual layers for a long-running service: the defaults, then the TOML file that `-config` names, then the flags tagged in `Config`. `orders -h` lists the flags and every setting of the file with its usage, default, and whether it is required or secret. With `Keys: "toml"`, the help and the errors name settings by their keys, such as `database.url`, rather than their Go paths, and `program.Redact(cfg)` logs the configuration under those keys, with the secrets hidden. `program.SecretNames[Config]()` gives the names of the secret fields, such as `signing_keys`, so a log handler can mask them wherever else they appear.
 
+The flags are the whole command line. An argument that is not a flag, such as a mistyped subcommand, is an error, because Go's `flag` package stops reading there and would skip a `-config` after it. Give a bool flag its value with an equals sign: `-verbose=false`, not `-verbose false`. A command with subcommands takes the subcommand off the arguments before it calls `Load`.
+
 Set `Env: true` to read the environment as well: `ORDERS_CONFIG` then names the file when `-config` does not, `${NAME}` in the file is expanded from the environment, and the `ORDERS_` variables override the file. The help then lists the variables instead of the keys.
 
 To read a remote document as well, such as a Consul KV entry, add its source to `Sources`. Sources run after the defaults and before the file, so the file, the environment and the flags override them; `-h` does not run them:

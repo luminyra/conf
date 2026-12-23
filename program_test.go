@@ -313,13 +313,11 @@ func TestConfigArg(t *testing.T) {
 		{[]string{"-addr", ":1", "-config", "c"}, "c", true},
 		{[]string{"-v", "-config", "d"}, "d", true},
 		{[]string{"-config", "e", "-unknown"}, "e", true},
-		{[]string{"arg", "-config", "f"}, "", false},
-		{[]string{"--", "-config", "g"}, "", false},
 		{[]string{"-config"}, "", false},
 		{nil, "", false},
 	} {
-		if got, ok, _ := scanArgs(typ, tc.args, true); got != tc.want || ok != tc.ok {
-			t.Errorf("%v: got %q, %v", tc.args, got, ok)
+		if got, ok, _, err := scanArgs(typ, tc.args, true); got != tc.want || ok != tc.ok || err != nil {
+			t.Errorf("%v: got %q, %v, %v", tc.args, got, ok, err)
 		}
 	}
 }
@@ -487,5 +485,57 @@ func TestValidateReportsOmittedVetoProblems(t *testing.T) {
 	fes := fieldErrors(t, err)
 	if len(fes) != 101 || fes[100].Error() != "conf: Many (validate): and 1 more" {
 		t.Fatalf("%d errors, last %v", len(fes), fes[len(fes)-1])
+	}
+}
+
+// The flag package stops at the first argument that is not a flag, so the
+// flags after it, -config included, used to be dropped without an error.
+func TestProgramRefusesExtraArguments(t *testing.T) {
+	type config struct {
+		Addr    string `json:"addr" flag:"addr" default:":8080"`
+		Token   string `json:"token" required:"true"`
+		Verbose bool   `json:"verbose" flag:"verbose"`
+	}
+	path := writeConfig(t, `{"addr": ":9999", "token": "t"}`)
+	touched := false
+	p := Program{Name: "app", Decode: json.Unmarshal, Keys: "json", Sources: []Source{func(any) error {
+		touched = true
+		return nil
+	}}}
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"chekc", "-config", path}, `conf: flag: unexpected argument "chekc"`},
+		{[]string{"-config", path, "extra"}, `conf: flag: unexpected argument "extra"`},
+		{[]string{"-config", path, "-verbose", "false"}, `conf: flag: unexpected argument "false"; write -verbose=false`},
+		{[]string{"--verbose", "0", "-config", path}, `conf: flag: unexpected argument "0"; write -verbose=0`},
+		{[]string{"-config", path, "true"}, `conf: flag: unexpected argument "true"`},
+		{[]string{"-config", path, "--", "-addr", ":1"}, `conf: flag: unexpected argument "-addr"`},
+	} {
+		_, err := p.Load[config](tt.args)
+		if err == nil || err.Error() != tt.want {
+			t.Errorf("Load(%q) = %v, want %s", tt.args, err, tt.want)
+		}
+		fe, ok := errors.AsType[*FieldError](err)
+		if !ok || fe.Source != "flag" {
+			t.Errorf("Load(%q): not a flag FieldError: %v", tt.args, err)
+		}
+		if _, err := p.Watch[config](tt.args); err == nil || err.Error() != tt.want {
+			t.Errorf("Watch(%q) = %v, want %s", tt.args, err, tt.want)
+		}
+	}
+	if touched {
+		t.Error("a refused command line ran the Sources")
+	}
+	for _, args := range [][]string{{"-config", path}, {"-config", path, "-verbose=false"}, {"-verbose", "-config", path, "--"}} {
+		if cfg, err := p.Load[config](args); err != nil || cfg.Addr != ":9999" {
+			t.Errorf("Load(%q) = %+v, %v", args, cfg, err)
+		}
+	}
+	p.Output = io.Discard
+	// A command line that does not parse reports that, not what follows.
+	if _, err := p.Load[config]([]string{"-nope", "extra"}); err == nil || strings.Contains(err.Error(), "unexpected argument") {
+		t.Errorf("unknown flag: %v", err)
 	}
 }
