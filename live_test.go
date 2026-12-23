@@ -502,3 +502,38 @@ func TestRestartNoticeTransitions(t *testing.T) {
 		}
 	}
 }
+
+// Without a debounce, a notification still pending when ctx ends does not
+// reload either.
+func TestLiveRunStopsAfterCancel(t *testing.T) {
+	for range 50 {
+		ctx, cancel := context.WithCancel(t.Context())
+		var notify func()
+		loads := 0
+		live, err := Watch[struct{ Name string }](Reload{
+			Sources: []Source{func(any) error {
+				if loads++; loads == 2 {
+					notify()
+					cancel()
+				}
+				return nil
+			}},
+			Triggers: []Trigger{func(ctx context.Context, n func()) error {
+				notify = n
+				n()
+				<-ctx.Done()
+				return nil
+			}},
+			Debounce: -1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := live.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if loads != 2 {
+			t.Fatalf("%d reloads, want 1", loads-1)
+		}
+	}
+}

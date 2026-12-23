@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `Live.Run` runs on `conc.Coalesce`. The debounce and the reports are the same. Needs an unreleased version of conc, a new dependency that uses only the standard library.
+
+### Fixed
+
+- `Live.Run` no longer reloads once more after its context has ended. When a notification was pending as the context ended, it picked at random whether to stop or, with a negative `Debounce`, to reload first, which could report a needless error during shutdown.
+
 ## [0.5.1, consul 0.5.2] - 2026-12-20
 
 Released as `v0.5.1` and `consul/v0.5.2`.

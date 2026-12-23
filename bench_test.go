@@ -1,6 +1,7 @@
 package conf
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"testing"
@@ -114,4 +115,43 @@ func BenchmarkLive(b *testing.B) {
 			}
 		}
 	})
+}
+
+// BenchmarkLiveRun measures one notification through Live.Run to the reload
+// it causes, without a debounce and with one too short to matter.
+func BenchmarkLiveRun(b *testing.B) {
+	for _, bm := range []struct {
+		name     string
+		debounce time.Duration
+	}{{"immediate", -1}, {"debounced", 1}} {
+		b.Run(bm.name, func(b *testing.B) {
+			ready, loaded := make(chan func(), 1), make(chan struct{}, 1)
+			live, err := Watch[struct{ Name string }](Reload{
+				Sources: []Source{func(any) error { loaded <- struct{}{}; return nil }},
+				Triggers: []Trigger{func(ctx context.Context, notify func()) error {
+					ready <- notify
+					<-ctx.Done()
+					return nil
+				}},
+				Debounce: bm.debounce,
+			})
+			if err != nil {
+				b.Fatal(err)
+			}
+			<-loaded
+			ctx, cancel := context.WithCancel(b.Context())
+			done := make(chan error)
+			go func() { done <- live.Run(ctx) }()
+			notify := <-ready
+			b.ReportAllocs()
+			for b.Loop() {
+				notify()
+				<-loaded
+			}
+			cancel()
+			if err := <-done; err != nil {
+				b.Fatal(err)
+			}
+		})
+	}
 }

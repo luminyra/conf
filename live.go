@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/luminyra/conc"
 )
 
 // ErrRestart reports that a reload changed a field tagged reload:"restart".
@@ -215,46 +217,11 @@ func (l *Live[T]) Run(ctx context.Context) error {
 		return errRunning
 	}
 	defer l.running.Store(false)
-
-	kick := make(chan struct{}, 1)
-	notify := func() {
-		select {
-		case kick <- struct{}{}:
-		default:
-		}
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	var wg sync.WaitGroup
-	defer func() {
-		cancel()
-		wg.Wait()
-	}()
-	for _, trigger := range l.triggers {
-		wg.Go(func() {
-			if err := trigger(ctx, notify); err != nil && ctx.Err() == nil {
-				l.report(&FieldError{Source: "trigger", Err: err})
-			}
-		})
-	}
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-kick:
-		}
-		if l.debounce > 0 {
-			t := time.NewTimer(l.debounce)
-			select {
-			case <-ctx.Done():
-				t.Stop()
-				return nil
-			case <-t.C:
-			}
-			select {
-			case <-kick:
-			default:
-			}
-		}
+	conc.Coalesce(ctx, l.debounce, func() error {
 		_ = l.Reload() // reported to OnError
-	}
+		return nil
+	}, func(err error) {
+		l.report(&FieldError{Source: "trigger", Err: err})
+	}, l.triggers...)
+	return nil
 }

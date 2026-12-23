@@ -50,7 +50,7 @@ The optional `conf/consul` module reads a document from Consul KV, and watches i
 go get github.com/luminyra/conf
 ```
 
-conf requires Go 1.27 or later and depends only on the standard library and the Luminyra foundation libraries `coll` and `fp`.
+conf requires Go 1.27 or later and depends only on the standard library and the Luminyra foundation libraries `coll`, `conc`, `fp` and `veto`.
 
 ## Getting started
 
