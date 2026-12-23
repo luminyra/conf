@@ -6,7 +6,6 @@ package consul
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/luminyra/conf"
+	"github.com/luminyra/veto"
 )
 
 // KVConfig selects a Consul KV entry and controls its startup read. Its tags
@@ -45,41 +45,27 @@ type KVConfig struct {
 // named by its key, so that conf reports them as fields such as
 // consul.addr. An empty Key is left to the required tag and to KV.
 func (cfg KVConfig) Validate() error {
-	var errs []error
-	if _, err := agentURL(cfg.Addr); err != nil {
-		errs = append(errs, fieldError{"addr", err})
-	}
-	if cfg.Timeout < 0 {
-		errs = append(errs, fieldError{"timeout", errors.New("must not be negative")})
-	}
-	return errors.Join(errs...)
+	return veto.All(
+		veto.Field("addr", cfg.Addr, func(addr string) error { _, err := agentURL(addr); return err }),
+		veto.Field("timeout", cfg.Timeout, veto.Min[time.Duration](0)),
+	)
 }
 
-// fieldError is an error about one setting of KVConfig. conf reports each as
-// a FieldError of its own, with Field set to the key.
-type fieldError struct {
-	field string
-	err   error
-}
-
-func (e fieldError) Error() string { return e.field + ": " + e.err.Error() }
-func (e fieldError) Field() string { return e.field }
-func (e fieldError) Unwrap() error { return e.err }
-
-var errInvalidAddr = errors.New("invalid agent address")
+const invalidAddr = "must be an http or https URL without credentials, query or fragment"
 
 // maxValue bounds the KV response that KV reads. Consul itself limits a KV
 // value to 512 KiB by default; the margin leaves room for raised limits.
 const maxValue = 1 << 20
 
 // agentURL parses addr, or the default address when it is empty, as an
-// http or https URL without credentials.
+// http or https URL without credentials, query or fragment, which the KV
+// requests set themselves. github.com/luminyra/disc/consul takes the same.
 func agentURL(addr string) (*url.URL, error) {
-	base, err := url.Parse(cmp.Or(addr, "http://127.0.0.1:8500"))
-	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil {
-		return nil, errInvalidAddr
+	addr = cmp.Or(addr, "http://127.0.0.1:8500")
+	if veto.URL(addr) != nil || strings.ContainsAny(addr, "?#") {
+		return nil, veto.Fail("AGENT_URL", invalidAddr)
 	}
-	return base, nil
+	return url.Parse(addr)
 }
 
 // KV returns a source that decodes the raw value of one Consul key during

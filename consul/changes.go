@@ -104,24 +104,10 @@ func Changes(cfg KVConfig) conf.Trigger {
 			index = max(next, 1)
 			// Consul may answer a blocking query early, even with the same
 			// index, so space the queries out instead of spinning.
-			if wait := changesMinGap - time.Since(sent); wait > 0 {
-				if !sleep(ctx, wait) {
-					return nil
-				}
+			if !resil.Sleep(ctx, changesMinGap-time.Since(sent)) {
+				return nil
 			}
 		}
-	}
-}
-
-// sleep waits for d and reports false if ctx ends first.
-func sleep(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
 	}
 }
 

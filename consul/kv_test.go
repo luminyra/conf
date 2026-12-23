@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/luminyra/conf"
+	"github.com/luminyra/veto"
 )
 
 type settings struct {
@@ -174,19 +175,23 @@ func TestKVConfigValidate(t *testing.T) {
 	if want := []string{"conf: consul.key (required): missing value"}; !slices.Equal(got, want) {
 		t.Fatalf("errors = %q", got)
 	}
-	for _, cfg := range []KVConfig{{Key: "k", Addr: "ftp://host"}, {Key: "k", Addr: "http://u:p@host"}, {Key: "k", Timeout: -time.Second}} {
+	for _, cfg := range []KVConfig{{Key: "k", Addr: "ftp://host"}, {Key: "k", Addr: "http://u:p@host"}, {Key: "k", Addr: "http://host/?dc=a"}, {Key: "k", Addr: "http://host/#a"}, {Key: "k", Timeout: -time.Second}} {
 		err := cfg.Validate()
-		fe, ok := errors.AsType[fieldError](err)
-		if !ok || (fe.field == "timeout") != (cfg.Timeout < 0) || strings.Contains(fmt.Sprint(err), "u:p") {
+		fe, ok := errors.AsType[*veto.Error](err)
+		if !ok || len(fe.Violations) != 1 || (fe.Violations[0].Field == "timeout") != (cfg.Timeout < 0) || strings.Contains(fmt.Sprint(err), "u:p") {
 			t.Errorf("%+v: %v", cfg, err)
 		}
 		if _, err := conf.Load[settings](KV(cfg, json.Unmarshal)); err == nil {
 			t.Errorf("%+v: KV accepted it", cfg)
 		}
 	}
-	err = (KVConfig{Key: "k", Addr: "://", Timeout: -1}).Validate()
-	if got := err.Error(); got != "addr: invalid agent address\ntimeout: must not be negative" || !errors.Is(err, errInvalidAddr) {
-		t.Fatalf("Validate = %q", got)
+	t.Setenv("APP_CONSUL_ADDR", "://")
+	t.Setenv("APP_CONSUL_TIMEOUT", "-1ns")
+	_, err = conf.Load[struct {
+		Consul KVConfig `env:"CONSUL"`
+	}](conf.Env("APP"), func(v any) error { return nil })
+	if got, want := err.Error(), "conf: Consul.Key (required): missing value\nconf: Consul.addr (validate): "+invalidAddr+"\nconf: Consul.timeout (validate): must be at least 0s"; got != want {
+		t.Fatalf("Load = %q", got)
 	}
 }
 
