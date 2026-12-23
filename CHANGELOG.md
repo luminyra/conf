@@ -8,14 +8,23 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- `Program.Load` and `Program.Watch` refuse an argument that is not a flag, such as `conf: flag: unexpected argument "chekc"`, before they read anything. It used to be dropped together with every flag after it, so `app chekc -config prod.toml` started on the defaults without reading the file, and `-verbose false` meant `-verbose`. A command line that relied on this now fails: remove the extra argument, and write `-verbose=false`. `Flags` still leaves such arguments in `fs.Args`.
-- `Live.Run` runs on `conc.Coalesce`. The debounce and the reports are the same. Needs an unreleased version of conc, a new dependency that uses only the standard library.
-
 - consul: `KVConfig.Validate` returns a veto error, as other libraries do. conf reports the same fields, `addr` and `timeout`; a negative timeout now reads "must be at least 0s".
 
 ### Fixed
 
 - consul: an agent address with a query or a fragment, such as `http://agent:8500/?dc=eu`, is refused. `KV` ignored the query, and `Changes` built a request the agent could not understand.
+
+## [0.6.0] - 2026-12-23
+
+Released as `v0.6.0`.
+
+### Changed
+
+- `Program.Load` and `Program.Watch` refuse an argument that is not a flag, such as `conf: flag: unexpected argument "chekc"`, before they read anything. It used to be dropped together with every flag after it, so `app chekc -config prod.toml` started on the defaults without reading the file, and `-verbose false` meant `-verbose`. A command line that relied on this now fails: remove the extra argument, and write `-verbose=false`. `Flags` still leaves such arguments in `fs.Args`.
+- `Live.Run` runs on `conc.Coalesce`. The debounce and the reports are the same. Requires conc v0.6.0.
+
+### Fixed
+
 - `Live.Run` no longer reloads once more after its context has ended. When a notification was pending as the context ended, it picked at random whether to stop or, with a negative `Debounce`, to reload first, which could report a needless error during shutdown.
 
 ## [0.5.1, consul 0.5.2] - 2026-12-20
