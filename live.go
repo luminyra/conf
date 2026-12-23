@@ -127,7 +127,8 @@ func (l *Live[T]) OnChange(fn func(old, new *T)) {
 // that rejected the new configuration, a [*FieldError] wrapping
 // [ErrRestart] for a field whose change awaits a restart, and the error of
 // a trigger that stopped. Without such a function, Live logs them with
-// [slog.Default] at level Warn.
+// [slog.Default] at level Warn. A reload waits for the functions it calls,
+// so fn must not call [Live.Reload].
 func (l *Live[T]) OnError(fn func(error)) {
 	l.handlers.Lock()
 	defer l.handlers.Unlock()
