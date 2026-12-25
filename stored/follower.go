@@ -22,7 +22,14 @@ type Follower[T any] struct {
 	// service works with. old is what is in use, nil at first: what has not
 	// changed can be taken over from it, and what cannot be used can stay as
 	// it was there. Load must not change old, and what it returns must not
-	// change after. An error leaves old in use, and Load is called again.
+	// change after.
+	//
+	// An error leaves all of old in use, and Load is called again. Return one
+	// only when the database cannot be read. A row that is there and cannot be
+	// used, as its JSON does not parse or its secrets do not open, is no error:
+	// keep what old has of it, or leave it out, log which it is, and go on with
+	// the others. Else one bad row holds back the changes of all, such as a key
+	// that was revoked, and stops the next start.
 	Load func(ctx context.Context, old *T) (*T, error)
 	// Every is how often Run looks for a change. Zero is a second.
 	Every time.Duration

@@ -33,9 +33,9 @@ type Shape struct {
 	settings map[string]Setting
 }
 
-// ShapeOf returns the settings of T, a struct. It panics on another type, and
-// on a field with a type that no value can be read into: both are mistakes in
-// the program.
+// ShapeOf returns the settings of T, a struct. It panics on another type, on a
+// field with a type that no value can be read into, and on a map within
+// another one: these are mistakes in the program.
 func ShapeOf[T any]() Shape { return shapeOf(reflect.TypeFor[T]()) }
 
 // ShapeFor is [ShapeOf] for the type of v, a struct or a pointer to one.
@@ -78,6 +78,9 @@ func shapeOf(t reflect.Type) Shape {
 				walk(f.Type, prefix+name+".", path)
 			case kind == reflect.Map && f.Type.Key().Kind() == reflect.String && f.Type.Elem().Kind() == reflect.Struct && prefix == "":
 				for _, x := range shapeOf(f.Type.Elem()).settings {
+					if strings.Contains(x.Name, "*") {
+						panic(fmt.Sprintf("stored: %v.%s: a map within a map has no names for its settings", t, f.Name))
+					}
 					add(Setting{Name: name + ".*." + x.Name, Secret: x.Secret, index: append(slices.Clone(path), x.index...)})
 				}
 			case readable(f.Type):
@@ -237,11 +240,13 @@ func read(v reflect.Value, value string) (problem string) {
 		}
 		v.SetBool(b)
 	case reflect.Slice:
-		list := reflect.MakeSlice(v.Type(), 0, 1)
-		for x := range strings.SplitSeq(value, ",") {
-			if x = strings.TrimSpace(x); x != "" {
-				list = reflect.Append(list, reflect.ValueOf(x).Convert(v.Type().Elem()))
-			}
+		texts, ok := splitList(value)
+		if !ok {
+			return "Give the values with commas between them, and one that has a comma itself in double quotes."
+		}
+		list := reflect.MakeSlice(v.Type(), 0, len(texts))
+		for _, x := range texts {
+			list = reflect.Append(list, reflect.ValueOf(x).Convert(v.Type().Elem()))
 		}
 		v.Set(list)
 	default:
@@ -304,6 +309,52 @@ func Flatten(from any) (plain, secrets map[string]string) {
 	return plain, secrets
 }
 
+// splitList reads a list: values with commas between them, without the spaces
+// around them, and without those that are empty. One in double quotes, as
+// strconv.Quote writes it, is taken as it is.
+func splitList(text string) ([]string, bool) {
+	var list []string
+	for {
+		text = strings.TrimSpace(text)
+		if strings.HasPrefix(text, `"`) {
+			quoted, err := strconv.QuotedPrefix(text)
+			if err != nil {
+				return nil, false
+			}
+			x, _ := strconv.Unquote(quoted) // which QuotedPrefix has checked.
+			list = append(list, x)
+			before, after, more := strings.Cut(text[len(quoted):], ",")
+			if strings.TrimSpace(before) != "" {
+				return nil, false
+			}
+			if !more {
+				return list, true
+			}
+			text = after
+			continue
+		}
+		x, after, more := strings.Cut(text, ",")
+		if x = strings.TrimSpace(x); x != "" {
+			list = append(list, x)
+		}
+		if !more {
+			return list, true
+		}
+		text = after
+	}
+}
+
+// joinList is the reverse of splitList.
+func joinList(list []string) string {
+	out := make([]string, len(list))
+	for i, x := range list {
+		if out[i] = x; x == "" || x[0] == '"' || strings.Contains(x, ",") || strings.TrimSpace(x) != x {
+			out[i] = strconv.Quote(x)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
 func write(v reflect.Value) string {
 	if v.Type().Implements(marshalType) {
 		if b, err := v.Interface().(encoding.TextMarshaler).MarshalText(); err == nil {
@@ -315,7 +366,7 @@ func write(v reflect.Value) string {
 		for i := range list {
 			list[i] = v.Index(i).String()
 		}
-		return strings.Join(list, ", ")
+		return joinList(list)
 	}
 	return fmt.Sprint(v.Interface())
 }

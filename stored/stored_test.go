@@ -162,6 +162,13 @@ func TestFillErrors(t *testing.T) {
 				B string `toml:"a"`
 			}]()
 		},
+		"a map in a map": func() {
+			stored.ShapeOf[struct {
+				M map[string]struct {
+					N map[string]provider `toml:"n"`
+				} `toml:"m"`
+			}]()
+		},
 		"binding": func() { stored.Binding("a\x00b") },
 	} {
 		func() {
@@ -267,10 +274,118 @@ func TestChange(t *testing.T) {
 	}
 }
 
+// The secrets open only beside the settings that they were sealed with: who can
+// only write to the database cannot have them sent elsewhere.
+func TestBoundToSettings(t *testing.T) {
+	s, binding := sealer{"1"}, stored.Binding("mail", "shop", "1")
+	plain := map[string]string{"addr": "smtp.example.com:587", "from": "a@example.com"}
+	v, err := stored.Seal(s, binding, plain, map[string]string{"password": "topsecret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(plain map[string]string) error {
+		_, err := stored.Values{Plain: plain, Sealed: v.Sealed}.Open(s, binding)
+		return err
+	}
+	for name, plain := range map[string]map[string]string{
+		"another server": {"addr": "smtp.evil.example:587", "from": "a@example.com"},
+		"one less":       {"addr": "smtp.example.com:587"},
+		"one more":       {"addr": "smtp.example.com:587", "from": "a@example.com", "security": "none"},
+		"values swapped": {"from": "smtp.example.com:587", "addr": "a@example.com"},
+		"run together":   {"addr": "smtp.example.com:5874:from13:a@example.com"},
+		"none":           nil,
+	} {
+		if err := open(plain); !errors.Is(err, stored.ErrSealed) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// What is no change of a setting does not count, and nor does what a
+	// program knows and the row does not have: a later version may have more
+	// settings, and other defaults.
+	if err := open(map[string]string{"from": " a@example.com ", "addr": "smtp.example.com:587", "local_name": "", "timeout": " "}); err != nil {
+		t.Error(err)
+	}
+
+	// With another rule, what services have stored would not open any more.
+	const want = "mail\x00shop\x001\x00settings\x002262935597b7b8878c39bc7e61076ec75f9eed2427ccbd03773f0daee40b9362"
+	if _, err := s.OpenString(v.Sealed, want); err != nil {
+		raw, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(v.Sealed, "1:"))
+		t.Errorf("bound to %q", raw)
+	}
+}
+
+type resealer struct {
+	sealer
+	old sealer
+}
+
+func (r resealer) ResealStringStrict(sealed, ad string) (string, bool, error) {
+	if _, err := r.OpenString(sealed, ad); err == nil {
+		return sealed, false, nil
+	}
+	plain, err := r.old.OpenString(sealed, ad)
+	if err != nil {
+		return "", false, err
+	}
+	return r.SealString(plain, ad), true, nil
+}
+
+func TestReseal(t *testing.T) {
+	keys, binding := resealer{sealer{"2"}, sealer{"1"}}, stored.Binding("mail", "shop", "1")
+	v, err := stored.Seal(keys.old, binding, map[string]string{"addr": "a"}, map[string]string{"password": "topsecret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, changed, err := v.Reseal(keys, binding)
+	if err != nil || !changed {
+		t.Fatal(changed, err)
+	}
+	v.Sealed = next
+	if all, err := v.Open(keys.sealer, binding); err != nil || all["password"] != "topsecret" {
+		t.Error(all, err)
+	}
+	if again, changed, err := v.Reseal(keys, binding); err != nil || changed || again != next {
+		t.Error("sealed twice", changed, err)
+	}
+	v.Plain["addr"] = "b"
+	if text, _, err := v.Reseal(keys, binding); !errors.Is(err, stored.ErrSealed) || text != "" {
+		t.Error("sealed beside other settings", err)
+	}
+	if text, changed, err := (stored.Values{}).Reseal(keys, binding); text != "" || changed || err != nil {
+		t.Error("nothing to seal", text, changed, err)
+	}
+}
+
+func TestLists(t *testing.T) {
+	type words struct {
+		Words []string `toml:"words"`
+	}
+	for _, list := range [][]string{{"a, b", "c"}, {`"quoted"`, `in "the" middle`}, {" spaces ", ""}, {"a,b"}, {",", `\`, `",`}, {"密, 码"}} {
+		plain, _ := stored.Flatten(words{list})
+		var got words
+		if err := stored.Fill(&got, plain); err != nil || !slices.Equal(got.Words, list) {
+			t.Errorf("%q as %q: %q, %v", list, plain["words"], got.Words, err)
+		}
+	}
+	for text, want := range map[string][]string{"a,b , ,c,": {"a", "b", "c"}, "": {}, ` "x, y" ,z`: {"x, y", "z"}, `"x",`: {"x"}} {
+		var got words
+		if err := stored.Fill(&got, map[string]string{"words": text}); err != nil || !slices.Equal(got.Words, want) {
+			t.Errorf("%q: %q, %v", text, got.Words, err)
+		}
+	}
+	for _, text := range []string{`"topsecret`, `"topsecret" x, y`} {
+		if err := stored.Fill(&words{}, map[string]string{"words": text}); err == nil || strings.Contains(err.Error(), "topsecret") {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+}
+
 func TestHint(t *testing.T) {
 	for secret, want := range map[string]string{
 		"short": "••••", "0123456789abcdef": "••••cdef", "0123456789abc密": "••••", "-----BEGIN KEY-----\nabc\n": "••••", `{"private_key":"0123"}`: "••••",
-		"https://example.com/robot?key=0123456789": "https://example.com/••••6789", "http://a.b/x": "http://a.b/••••", "https://u:p@example.com/0123456789": "https://example.com/••••6789",
+		"https://example.com/robot?key=0123456789abcdef": "https://example.com/••••cdef", "http://a.b/x": "http://a.b/••••", "https://u:p@example.com/0123456789abcdef": "https://example.com/••••cdef",
+		"https://hooks.example.com/k3y9": "https://hooks.example.com/••••", "https://example.com/?t=4821": "https://example.com/••••", "https://example.com/hook/of/ops?token=k3y9": "https://example.com/••••",
+		"https://example.com/a-long-enough-one/#4821": "https://example.com/••••", "https://long-name.of.a.host.example.com": "https://long-name.of.a.host.example.com/••••", "https://exa mple.com/0123456789abcdef": "••••", "other://host/0123456789abcdef": "••••",
 	} {
 		if got := stored.Hint(secret); got != want {
 			t.Errorf("%q: %q, want %q", secret, got, want)
