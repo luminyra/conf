@@ -101,10 +101,10 @@ func TestHidesSecrets(t *testing.T) {
 	})
 	s.Timeout = 1
 	conftest.HidesSecrets(t, s)
-	// Config as it is, then 5 values for each of 3 secrets, the 4 that are
-	// addresses for the one that is an address, 6 for the []byte, for which
-	// the number loads too, and 3 for each of the 2 other addresses.
-	if !canceled || runs != 1+3*5+4+6+2*3 {
+	// Config as it is, then 5 values for each of 4 secrets, 6 for the []byte,
+	// for which the number loads too, and 3 for each of the 2 addresses that
+	// are not secret.
+	if !canceled || runs != 1+4*5+6+2*3 {
 		t.Errorf("%d runs, canceled: %v", runs, canceled)
 	}
 }
@@ -122,6 +122,12 @@ func TestReportsWhatAStartShows(t *testing.T) {
 		"malformed": {func(_ context.Context, cfg config, _ *slog.Logger) error {
 			_, err := url.Parse(cfg.Store.URL)
 			return err
+		}, "a start with a malformed store.url shows it"},
+		"a word in place of a secret address": {func(_ context.Context, cfg config, _ *slog.Logger) error {
+			if !strings.Contains(cfg.Store.URL, ":") {
+				return errors.New("lookup " + cfg.Store.URL)
+			}
+			return nil
 		}, "a start with a malformed store.url shows it"},
 	} {
 		if got := strings.Join(check(t, secrets(tc.run)), "\n"); !strings.Contains(got, tc.want) {

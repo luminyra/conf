@@ -70,7 +70,10 @@ type Secrets[T any] struct {
 //     starts, with Config as it is and with that one value malformed.
 //
 // The passwords in addresses, the settings named url, endpoint, origin or dsn,
-// are looked for in the same way, whether they are tagged or not.
+// are looked for in the same way, whether they are tagged or not. A token in the
+// query of one must not show in the log of the configuration. A word in the
+// place of an address, which may be the name of a server, must not show when the
+// setting is tagged secret.
 func HidesSecrets[T any](t testing.TB, s Secrets[T]) {
 	t.Helper()
 	for _, p := range s.problems(t.Context(), t.TempDir()) {
@@ -81,6 +84,10 @@ func HidesSecrets[T any](t testing.TB, s Secrets[T]) {
 const (
 	mark   = "S3cretM4rk"
 	number = "918273645546"
+
+	// query is an address that works, so it is looked for in the log only:
+	// the error of a request quotes the address.
+	query = "https://host.invalid:1/hook?token=" + mark
 )
 
 // shapes are the wrong values given to the settings. All hold mark, or are
@@ -107,7 +114,7 @@ func (s Secrets[T]) problems(ctx context.Context, dir string) []string {
 	}
 	s.checkTags(report)
 	path := filepath.Join(dir, "config")
-	for _, shape := range shapes {
+	for _, shape := range append(slices.Clone(shapes), query) {
 		for _, enabled := range []bool{false, true} {
 			cfg := new(T)
 			w := walker{tag: s.Program.Keys, fill: true}
@@ -126,6 +133,9 @@ func (s Secrets[T]) problems(ctx context.Context, dir string) []string {
 				if leaks(line) {
 					report("the log shows a secret: %s", around(line))
 				}
+			}
+			if shape == query {
+				continue
 			}
 			if err := s.write(path, *cfg); err != nil {
 				report("cannot write the configuration as a file: %v", err)
@@ -200,7 +210,7 @@ func (s Secrets[T]) checkRun(ctx context.Context, path string, report func(strin
 		return
 	}
 	var values, keys []string
-	addresses := map[string]bool{}
+	names := map[string]bool{} // the settings that may name a server
 	w := walker{tag: s.Program.Keys}
 	w.text = func(f setting, v reflect.Value) {
 		text := textOf(v)
@@ -208,7 +218,7 @@ func (s Secrets[T]) checkRun(ctx context.Context, path string, report func(strin
 			return
 		}
 		keys = append(keys, f.place)
-		addresses[f.place] = f.address()
+		names[f.place] = f.address() && !f.secret
 		if f.secret {
 			values = append(values, text)
 		}
@@ -229,8 +239,8 @@ func (s Secrets[T]) checkRun(ctx context.Context, path string, report func(strin
 	for _, key := range keys {
 		for _, shape := range shapes {
 			// An address of one word is the name of a server, which an
-			// error may tell.
-			if addresses[key] && !isAddress(shape) {
+			// error may tell, unless the setting is secret.
+			if names[key] && !isAddress(shape) {
 				continue
 			}
 			wrong := cfg // its lists are shared, so each value is put back

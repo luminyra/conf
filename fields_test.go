@@ -247,9 +247,9 @@ func TestRedactAddresses(t *testing.T) {
 		Plain                            []string
 	}{
 		URL: "nats://me:SECRET@nats:4222", Several: "nats://me:SECRET@a:1,nats://token-SECRET@b:2",
-		Broken: "postgres://me:pa/SECRET@db:x/app", Mail: "ada@example.com", Path: "https://a.example/a?b=c",
+		Broken: "postgres://me:pa/SECRET@db:x/app", Mail: "ada@example.com", Path: "https://a.example/a?token=SECRET&b=SECRET",
 		Named: "redis://:SECRET@redis", Parsed: u,
-		List: []string{"https://a.example", "https://SECRET@b.example"}, Array: [2]address{"https://SECRET@b.example"},
+		List: []string{"https://a.example", "https://b.example?k=SECRET"}, Array: [2]address{"https://SECRET@b.example"},
 		Map: map[string]string{"a": "https://me:SECRET@c.example"}, Plain: []string{"https://a.example"},
 	}
 	var log strings.Builder
@@ -257,7 +257,7 @@ func TestRedactAddresses(t *testing.T) {
 	if strings.Contains(log.String(), "SECRET") {
 		t.Error(log.String())
 	}
-	for _, want := range []string{"c.URL=nats://***@nats:4222", "c.Several=nats://***@b:2", "c.Mail=ada@example.com", `c.Path="https://a.example/a?b=c"`, "c.Named=redis://***@redis", "https://***@a.example/x", `c.Plain=[https://a.example]`} {
+	for _, want := range []string{"c.URL=nats://***@nats:4222", "c.Several=nats://***@b:2", "c.Mail=ada@example.com", "c.Path=https://a.example/a?***", "c.Named=redis://***@redis", "https://***@a.example/x", `c.Plain=[https://a.example]`} {
 		if !strings.Contains(log.String(), want) {
 			t.Errorf("no %s in %s", want, log.String())
 		}

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // Field describes one configuration field, as [Fields] reports it.
@@ -66,9 +67,10 @@ func Fields[T any]() iter.Seq[Field] {
 // "***" when it is set and as "" when it is zero, so the log still shows
 // whether it was set. Other fields log as their [slog.LogValuer] or
 // [fmt.Stringer] form, or as themselves, but for the credentials in an
-// address: nats://user:password@host logs as nats://***@host, in a string, a
-// list or a map of strings. Credentials in any other form, such as a token in
-// the query of an address or an address without a scheme, need the tag.
+// address: nats://user:password@host logs as nats://***@host, and
+// https://host/hook?token=t as https://host/hook?***, in a string, a list or a
+// map of strings. Credentials in any other form, such as a token in the path
+// of an address or an address without a scheme, need the tag.
 //
 // Redact makes a shallow copy of cfg, so later assignments to its fields do
 // not show, but builds the group only when a handler writes the record: a
@@ -138,17 +140,17 @@ func redactValue(v reflect.Value, keys string, secret bool) slog.Value {
 			return slog.AnyValue(nil)
 		}
 		if lv, ok := logForm(v); ok {
-			return hideUserinfo(lv)
+			return hideAddresses(lv)
 		}
 		v = v.Elem()
 	}
 	if lv, ok := logForm(v); ok {
-		return hideUserinfo(lv)
+		return hideAddresses(lv)
 	}
 	switch v.Kind() {
 	case reflect.String:
-		if s := v.String(); userinfo.MatchString(s) {
-			return hideUserinfo(slog.StringValue(s))
+		if s := v.String(); strings.Contains(s, "://") {
+			return hideAddresses(slog.StringValue(s))
 		}
 	case reflect.Struct:
 		if !leaf(v.Type()) {
@@ -176,7 +178,7 @@ func redactValue(v reflect.Value, keys string, secret bool) slog.Value {
 			return slog.GroupValue(attrs...)
 		}
 	}
-	return slog.AnyValue(hideUserinfoIn(v))
+	return slog.AnyValue(hideAddressesIn(v))
 }
 
 // userinfo is the user and password of an address. A malformed one may hold
@@ -184,16 +186,23 @@ func redactValue(v reflect.Value, keys string, secret bool) slog.Value {
 // sign counts.
 var userinfo = regexp.MustCompile(`://\S*@`)
 
-func hideUserinfo(v slog.Value) slog.Value {
+// query is an address up to the values of its query.
+var query = regexp.MustCompile(`(://[^\s?]*\?)\S+`)
+
+func hideInAddresses(s string) string {
+	return query.ReplaceAllString(userinfo.ReplaceAllLiteralString(s, "://***@"), "${1}***")
+}
+
+func hideAddresses(v slog.Value) slog.Value {
 	if v.Kind() != slog.KindString {
 		return v
 	}
-	return slog.StringValue(userinfo.ReplaceAllLiteralString(v.String(), "://***@"))
+	return slog.StringValue(hideInAddresses(v.String()))
 }
 
-// hideUserinfoIn returns the value of v, a copy with the credentials hidden
+// hideAddressesIn returns the value of v, a copy with the credentials hidden
 // if v is a list or a map of strings with addresses.
-func hideUserinfoIn(v reflect.Value) any {
+func hideAddressesIn(v reflect.Value) any {
 	t := v.Type()
 	list := t.Kind() == reflect.Slice || t.Kind() == reflect.Array
 	if !list && t.Kind() != reflect.Map || t.Elem().Kind() != reflect.String {
@@ -201,7 +210,7 @@ func hideUserinfoIn(v reflect.Value) any {
 	}
 	found := false
 	for _, e := range v.Seq2() {
-		found = found || userinfo.MatchString(e.String())
+		found = found || strings.Contains(e.String(), "://")
 	}
 	switch {
 	case !found:
@@ -209,13 +218,13 @@ func hideUserinfoIn(v reflect.Value) any {
 	case list:
 		out := make([]string, v.Len())
 		for i := range out {
-			out[i] = hideUserinfo(slog.StringValue(v.Index(i).String())).String()
+			out[i] = hideAddresses(slog.StringValue(v.Index(i).String())).String()
 		}
 		return out
 	}
 	out := make(map[string]string, v.Len())
 	for k, e := range v.Seq2() {
-		out[fmt.Sprint(k.Interface())] = hideUserinfo(slog.StringValue(e.String())).String()
+		out[fmt.Sprint(k.Interface())] = hideAddresses(slog.StringValue(e.String())).String()
 	}
 	return out
 }

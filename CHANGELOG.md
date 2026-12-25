@@ -13,7 +13,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- `Redact` hides the user and password in an address, such as `nats://user:password@host`, which logs as `nats://***@host`, also when the field is not tagged secret.
+- `Redact` hides the user and password in an address, such as `nats://user:password@host`, which logs as `nats://***@host`, and the query of an address, as in `https://host/hook?***`, also when the field is not tagged secret.
 
 ## [consul 0.6.0] - 2026-12-23
 
