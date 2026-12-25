@@ -62,11 +62,13 @@ func Fields[T any]() iter.Seq[Field] {
 // group, and an embedded struct's fields are flattened into the outer group.
 // A slice, array or map that holds structs is a group of its elements, keyed
 // by index or by map key in sorted order, so the secrets inside them stay
-// hidden too; one of other values logs as itself. A secret field shows as "***" when it is set and as "" when it is zero, so
-// the log still shows whether it was set. Other fields log as their
-// [slog.LogValuer] or [fmt.Stringer] form, or as themselves, but for the
-// credentials in an address: nats://user:password@host logs as
-// nats://***@host, in a string, a list or a map of strings.
+// hidden too; one of other values logs as itself. A secret field shows as
+// "***" when it is set and as "" when it is zero, so the log still shows
+// whether it was set. Other fields log as their [slog.LogValuer] or
+// [fmt.Stringer] form, or as themselves, but for the credentials in an
+// address: nats://user:password@host logs as nats://***@host, in a string, a
+// list or a map of strings. Credentials in any other form, such as a token in
+// the query of an address or an address without a scheme, need the tag.
 //
 // Redact makes a shallow copy of cfg, so later assignments to its fields do
 // not show, but builds the group only when a handler writes the record: a
