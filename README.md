@@ -351,7 +351,9 @@ A struct behind a pointer (`TLS *TLSConfig`) is not walked: conf would have to a
 
 **Live** holds the current configuration in an `atomic.Pointer`, so `Get` is one atomic load. A reload builds a new struct from scratch, off to the side, and swaps it in only when it is valid and different; the old one is left to the requests still reading it. Reloads run one at a time. Triggers only say when to reload: `Poll` compares the file's SHA-256 every interval, so it follows Kubernetes ConfigMap swaps and ignores a write that changes nothing; `Signal` waits for a signal; `Every` fires on a timer, for a source that cannot report changes; `consul.Changes` waits on Consul's modify index. Each trigger also fires once when it starts, so a change made between the first load and `Run` is not missed, and notifications within the debounce interval (100ms by default) cause one reload. `Flags` parses the command line once and sets the same values on every reload.
 
-**Redact** copies the struct and returns a `slog.Value` that builds the group only when a handler writes the record. A record that the level filters out costs no reflection.
+**Redact** copies the struct and returns a `slog.Value` that builds the group only when a handler writes the record. A record that the level filters out costs no reflection. It also hides the user and password in an address that is not tagged secret: `nats://user:password@host` logs as `nats://***@host`. A secret elsewhere in an address, such as a token in its query, needs the tag.
+
+**Tests.** `conftest.HidesSecrets` checks a whole program: that no setting named like a secret lacks its tag, and that neither the log, nor an error of a malformed configuration, nor a failed start shows a secret. See the package's documentation for an example.
 
 ## Performance
 
@@ -392,6 +394,7 @@ The `Live` rows were measured on darwin/arm64 with 10 CPUs. A reload costs about
 | `Redact(cfg)` | a `slog.Value` with the secrets hidden |
 | `Program.Redact(cfg)` | like `Redact`, keyed as in the configuration file |
 | `Program.SecretNames[T]()` | the names of the secret fields, for a log handler that masks them |
+| `conftest.HidesSecrets(t, Secrets[T]{…})` | test that logs, errors and a start show no secret |
 | `FieldError` | one problem: field path, key, source, cause |
 
 ## Works with

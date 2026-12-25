@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -226,5 +227,39 @@ func TestRedactCollections(t *testing.T) {
 	got = logText(t, "c", Program{Keys: "json"}.Redact(struct{ Clients []client }{[]client{{"a", "s"}}}))
 	if want := "msg=cfg c.Clients.0.ID=a c.Clients.0.client_secret=***"; got != want {
 		t.Errorf("Program.Redact: got %s, want %s", got, want)
+	}
+}
+
+// An address that is not tagged secret still hides its user and password.
+func TestRedactAddresses(t *testing.T) {
+	u, err := url.Parse("https://me:SECRET@a.example/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type address string
+	cfg := struct {
+		URL, Several, Broken, Mail, Path string
+		Named                            address
+		Parsed                           *url.URL
+		List                             []string
+		Array                            [2]address
+		Map                              map[string]string
+		Plain                            []string
+	}{
+		URL: "nats://me:SECRET@nats:4222", Several: "nats://me:SECRET@a:1,nats://token-SECRET@b:2",
+		Broken: "postgres://me:pa/SECRET@db:x/app", Mail: "ada@example.com", Path: "https://a.example/a?b=c",
+		Named: "redis://:SECRET@redis", Parsed: u,
+		List: []string{"https://a.example", "https://SECRET@b.example"}, Array: [2]address{"https://SECRET@b.example"},
+		Map: map[string]string{"a": "https://me:SECRET@c.example"}, Plain: []string{"https://a.example"},
+	}
+	var log strings.Builder
+	slog.New(slog.NewTextHandler(&log, nil)).Info("", slog.Any("c", Redact(cfg)))
+	if strings.Contains(log.String(), "SECRET") {
+		t.Error(log.String())
+	}
+	for _, want := range []string{"c.URL=nats://***@nats:4222", "c.Several=nats://***@b:2", "c.Mail=ada@example.com", `c.Path="https://a.example/a?b=c"`, "c.Named=redis://***@redis", "https://***@a.example/x", `c.Plain=[https://a.example]`} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("no %s in %s", want, log.String())
+		}
 	}
 }

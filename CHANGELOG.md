@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `conftest`, a package for tests: `conftest.HidesSecrets` fails a test for each setting that is named like a secret and not tagged as one, and for each secret or password in an address that the log of the configuration, the errors of loading it, or a start of the program shows.
+
+### Changed
+
+- `Redact` hides the user and password in an address, such as `nats://user:password@host`, which logs as `nats://***@host`, also when the field is not tagged secret.
+
 ## [consul 0.6.0] - 2026-12-23
 
 Released as `consul/v0.6.0`.
