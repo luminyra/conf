@@ -214,6 +214,26 @@ live, err := program.Watch[Config](os.Args[1:], consul.Changes(kv))
 
 The environment and the command line do not change while the program runs, so they keep overriding the file and the remote document after every reload. `live.Reload()` reloads at once, for an admin endpoint or a test, and returns the error that rejected the new configuration.
 
+### Let operators change settings while the service runs
+
+`Watch` is for configuration that is deployed. Settings that people change in a service's console, such as a mail server or a payment account, belong in its database. The `conf/stored` package is the part of that which is the same in every service. It does no SQL: the service keeps its own tables.
+
+- A group of settings is a struct with `toml` tags and `secret:"true"`. `ShapeOf`, `Fill` and `Flatten` turn it into names and values, such as `aliyun.sign_name`, and back.
+- `Seal` makes a version of it to store: the plain values, the secrets as one sealed text that opens nowhere else, and a hint of each secret, such as `••••tery`, which is all that is shown again.
+- `Change.Apply` works out a save. Secrets that stay are named instead of sent again, and none stays when the server that it goes to changes.
+- `Follower` keeps the settings in use in memory. Every write counts up a revision, each replica looks at it once a second, and what cannot be read leaves the settings from before in use.
+
+```go
+follower := &stored.Follower[Settings]{Revision: store.Revision, Load: store.Load}
+if err := follower.Refresh(ctx); err != nil { // at the start
+	return err
+}
+go follower.Run(ctx) // or srv.Worker("settings", follower.Run)
+mail := follower.Get().Mail
+```
+
+The secrets are sealed with a `*safe.Keyring` of [seal](https://github.com/luminyra/seal), whose key is all that remains in the configuration.
+
 ### Reuse a configuration section
 
 Give a nested struct an `env` tag, and it prefixes the `env` tags inside it. A library can then ship its section, and a service can use it as often as it needs:
@@ -392,6 +412,7 @@ The `Live` rows were measured on darwin/arm64 with 10 CPUs. A reload costs about
 | `Redact(cfg)` | a `slog.Value` with the secrets hidden |
 | `Program.Redact(cfg)` | like `Redact`, keyed as in the configuration file |
 | `Program.SecretNames[T]()` | the names of the secret fields, for a log handler that masks them |
+| `stored.Follower[T]`, `stored.Change`, `stored.Values` | settings that operators change, kept in the service's database |
 | `FieldError` | one problem: field path, key, source, cause |
 
 ## Works with

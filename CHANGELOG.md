@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `conf/stored`, for the settings that operators change in a service's console and that the service keeps in its database. A group of settings is a struct with toml tags; `ShapeOf`, `Fill` and `Flatten` turn it into names and values and back. `Values` and `Seal` hold one version of it with its secrets sealed, `Change.Apply` works out a save, in which secrets stay by name but never move to another server, and `Follower` keeps the settings in use on every replica, with those from before when others cannot be read. The package does no SQL and takes the keyring of `seal/safe` as an interface.
+
 ## [consul 0.6.0] - 2026-12-23
 
 Released as `consul/v0.6.0`.
