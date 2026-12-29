@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.1, consul 0.6.1] - 2026-12-29
+
+Released as `v0.7.1`, `consul/v0.6.1`.
+
+### Dependencies
+
+- [`conf`](https://github.com/luminyra/conf/compare/v0.7.0...v0.7.1) updates its Go module dependencies, including `veto v0.4.1`.
+- [`consul`](https://github.com/luminyra/conf/compare/consul/v0.6.0...consul/v0.6.1) updates its Go module dependencies, including `conf v0.7.0`, `resil v0.8.1`, `veto v0.4.1`.
+
 ## [0.7.0] - 2026-12-27
 
 Released as `v0.7.0`.
