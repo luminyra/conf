@@ -3,9 +3,9 @@ module github.com/luminyra/conf/consul
 go 1.27
 
 require (
-	github.com/luminyra/conf v0.6.0
-	github.com/luminyra/resil v0.7.0
-	github.com/luminyra/veto v0.3.1
+	github.com/luminyra/conf v0.7.0
+	github.com/luminyra/resil v0.8.1
+	github.com/luminyra/veto v0.4.1
 )
 
 require (
