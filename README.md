@@ -212,6 +212,18 @@ program := conf.Program{
 live, err := program.Watch[Config](os.Args[1:], consul.Changes(kv))
 ```
 
+To make Consul optional, let the program name select the environment variables.
+In this example a nonempty `ORDERS_CONSUL_KEY` enables both the source and its
+trigger. The helper reads the key, `ORDERS_CONSUL_ADDR` and `ORDERS_CONSUL_TOKEN`
+once through the program's lookup function, without `_FILE` expansion.
+
+```go
+program, triggers := consul.WithKVFromEnv(conf.Program{
+	Name: "orders", Decode: toml.Unmarshal, Keys: "toml", Env: true,
+})
+live, err := program.Watch[Config](os.Args[1:], triggers...)
+```
+
 The environment and the command line do not change while the program runs, so they keep overriding the file and the remote document after every reload. `live.Reload()` reloads at once, for an admin endpoint or a test, and returns the error that rejected the new configuration.
 
 ### Let operators change settings while the service runs
