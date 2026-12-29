@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [consul 0.7.0] - 2026-12-30
+
+Released as `consul/v0.7.0`.
+
+### Added
+
+- `consul.WithKVFromEnv` enables a KV source and its reload trigger together when the program has a nonempty Consul key.
+
 ## [0.7.1, consul 0.6.1] - 2026-12-29
 
 Released as `v0.7.1`, `consul/v0.6.1`.
