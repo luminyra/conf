@@ -18,7 +18,8 @@ fmt: ## Format all Go files
 	gofmt -w .
 
 fmt-check: ## Fail if a Go file is not formatted
-	@files="$$(gofmt -l .)"; if [ -n "$$files" ]; then echo "not formatted (run make fmt):"; echo "$$files"; exit 1; fi
+	@files="$$(gofmt -l .)" || exit 1; \
+	test -z "$$files" || { echo "Run gofmt on:"; echo "$$files"; exit 1; }
 
 tidy: ## Fail if go.mod or go.sum need tidying
 	$(GO) mod tidy -diff
@@ -27,10 +28,11 @@ vet: ## Run go vet
 	$(GO) vet ./...
 
 fix: ## Fail if go fix would change a file in any module (the CI gate)
-	@status=0; for mod in $$(find . -name go.mod -not -path './.git/*' | sort); do \
-		dir=$$(dirname "$$mod"); out=$$(cd "$$dir" && $(GO) fix -diff ./...) || status=1; \
-		if [ -n "$$out" ]; then printf '%s\n' "$$out"; status=1; fi; \
-	done; exit $$status
+	@test -f go.mod && find . -name go.mod -not -path './.git/*' -exec sh -c ' \
+		status=0; for mod do \
+			dir=$${mod%/*}; out=$$(cd "$$dir" && $(GO) fix -diff ./...) || status=1; \
+			if [ -n "$$out" ]; then printf "%s\n" "$$out"; status=1; fi; \
+		done; exit $$status' sh {} +
 
 test: ## Run the tests
 	$(GO) test -count=1 ./...
@@ -40,9 +42,8 @@ race: ## Run the tests with the race detector, in random order
 
 cover: ## Run shuffled race tests and check library coverage against COVER_MIN percent
 	$(GO) test -race -count=1 -shuffle=on -coverpkg=$(COVER_PKG) -coverprofile=coverage.out ./...
-	@total=$$($(GO) tool cover -func=coverage.out | awk '/^total:/ { sub(/%/, "", $$NF); print $$NF }'); \
-	echo "coverage: $$total% of the library packages (minimum $(COVER_MIN)%)"; \
-	awk -v total="$$total" -v min="$(COVER_MIN)" 'BEGIN { exit !(total >= min) }' || { echo "coverage is below $(COVER_MIN)%"; exit 1; }
+	@report=$$($(GO) tool cover -func=coverage.out) || exit 1; \
+	printf '%s\n' "$$report" | awk -v min="$(COVER_MIN)" '/^total:/ { print "coverage: " $$NF " (minimum " min "%)"; ok = ($$NF+0 >= min) } END { exit !ok }'
 
 bench: ## Run benchmarks (BENCH=regexp, COUNT=runs) and save them to bench.txt
 	$(GO) test -run='^$$' -bench='$(BENCH)' -benchmem -count=$(COUNT) . | tee bench.txt
@@ -51,8 +52,8 @@ programs: ## Run the standalone example programs
 	@for dir in examples/*/; do echo "== $$dir"; $(GO) run "./$$dir" || exit 1; done
 
 .PHONY: sources integration
-sources: ## Check the remote source module
-	$(MAKE) -C consul -f ../Makefile COVER_PKG=. tidy vet cover fix
+sources: fix ## Check the remote source module
+	$(MAKE) -C consul -f ../Makefile COVER_PKG=. tidy vet cover
 
 integration: ## Test the Consul source against a Docker agent
 	./scripts/integration.sh
@@ -60,4 +61,4 @@ integration: ## Test the Consul source against a Docker agent
 check: fmt-check tidy vet fix cover programs sources ## Run the same checks as CI
 
 clean: ## Remove files created by cover and bench
-	rm -f coverage.out bench.txt
+	rm -f coverage.out consul/coverage.out bench.txt
